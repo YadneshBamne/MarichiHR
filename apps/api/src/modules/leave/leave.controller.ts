@@ -1,6 +1,7 @@
 import { Request, Response } from 'express'
 import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { leaveService } from './leave.service'
+import { AppError } from '../../shared/utils/AppError'
 
 export const leaveController = {
   listTypes: asyncHandler(async (req: Request, res: Response) => {
@@ -71,6 +72,7 @@ export const leaveController = {
   getTeamCalendar: asyncHandler(async (req: Request, res: Response) => {
     const { employeeId } = req.user!
     const { startDate, endDate } = req.query as { startDate: string; endDate: string }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(endDate ?? '')) throw new AppError('Send startDate and endDate as YYYY-MM-DD', 400)
     const result = await leaveService.getTeamCalendar(employeeId!, startDate, endDate)
     res.json({ success: true, data: result })
   }),

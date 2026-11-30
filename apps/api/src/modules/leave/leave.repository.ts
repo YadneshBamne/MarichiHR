@@ -12,7 +12,7 @@ export const leaveRepository = {
 
   async getBalances(employeeId: string) {
     return prisma.leaveBalance.findMany({
-      where: { employeeId },
+      where: { employeeId, leaveType: { active: true } }, // a leave type switched off disappears from the balances
       include: { leaveType: true },
     })
   },
