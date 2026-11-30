@@ -37,6 +37,7 @@ export function CompanySettingsPage() {
       )}
       {company && <ContactCard company={company} />}
       {company && (company.entitlements?.apps ?? []).includes('attendance') && <AttendanceStartCard company={company} />}
+      {company && (company.entitlements?.apps ?? []).includes('payroll') && <RoundingCard company={company} />}
       {company && <MenuCard company={company} />}
       {d && <EntitiesSection country={d.primaryCountry} currency={d.baseCurrency} />}
     </div>
@@ -69,6 +70,25 @@ function ContactCard({ company }: { company: any }) {
       <div style={{ display: 'flex', gap: 8 }}>
         <button className="btn btn-primary" disabled={!dirty || update.isPending} onClick={save}>{update.isPending ? 'Saving…' : 'Save address and contacts'}</button>
         {dirty && <button className="btn btn-ghost" onClick={() => setF(from())}>Discard</button>}
+      </div>
+    </section>
+  )
+}
+
+// Payslip rounding: whole kwacha (or cents) for every amount, applied the next time payroll is run
+function RoundingCard({ company }: { company: any }) {
+  const { update } = useCompanyWrite()
+  const { hasRole } = useAuth()
+  const toast = useToast()
+  const current: 'none' | 'whole' = company.payrollRounding === 'whole' ? 'whole' : 'none'
+  const save = async (v: 'none' | 'whole') => { try { await update.mutateAsync({ payrollRounding: v }); toast(v === 'whole' ? 'Payslips will use whole amounts' : 'Payslips will keep cents') } catch (e) { toast(errMsg(e), 'error') } }
+  const canEdit = hasRole('system_admin') || hasRole('hr_admin') || hasRole('payroll_admin')
+  return (
+    <section data-card className="card" style={{ padding: 24, display: 'grid', gap: 12, marginTop: 'var(--gap)' }}>
+      <div><h2 style={{ fontSize: 18 }}>Payslip rounding</h2><p className="dim" style={{ fontSize: 13, marginTop: 2 }}>Round every amount on the payslip (earnings, deductions, tax and net pay) to a whole number, so 4,000.29 becomes 4,000. It applies the next time you run payroll; a run that is already done keeps its figures.</p></div>
+      <div className="chips" style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className={`chip${current === 'whole' ? ' is-on' : ''}`} aria-pressed={current === 'whole'} disabled={!canEdit || update.isPending} onClick={() => save('whole')}>Whole numbers</button>
+        <button type="button" className={`chip${current === 'none' ? ' is-on' : ''}`} aria-pressed={current === 'none'} disabled={!canEdit || update.isPending} onClick={() => save('none')}>With cents</button>
       </div>
     </section>
   )

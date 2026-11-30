@@ -86,6 +86,17 @@ async function contractForPeriod(employeeId: string, start: Date, end: Date) {
   return { ...ser(c), salaryStructure: s && { ...ser({ ...s, rules: undefined }), rules } }
 }
 
+// The company's rounding choice (whole kwacha or cents), read once a few seconds at a time
+const roundingCache = new Map<string, { v: 'none' | 'whole'; t: number }>()
+async function roundingFor(tenantId: string): Promise<'none' | 'whole'> {
+  const hit = roundingCache.get(tenantId)
+  if (hit && Date.now() - hit.t < 10_000) return hit.v
+  const t: any = await Tenant.findById(tenantId).select('payrollRounding').lean()
+  const v = t?.payrollRounding === 'whole' ? 'whole' : 'none'
+  roundingCache.set(tenantId, { v, t: Date.now() })
+  return v
+}
+
 const rawFind = (name: string, filter: object) => col(name).find(filter as any).toArray() as Promise<any[]>
 
 // Also used by the F&F settlement (exits module) for the prorated last month
@@ -187,12 +198,12 @@ export async function computeEmployeePayslip(emp: any, cycle: any, cycleInputs: 
   }))
   const result = runPayrollEngine({
     rules: engineRules(), contract: { wageMonthly: proratedWage, fullWageMonthly: fullWage, ctcAnnual: contract.ctcAnnual, variablePayPercent: contract.variablePayPercent, comp: Object.fromEntries(Object.entries(contract.components ?? {}).map(([k, v]) => [k, round2(Number(v) * factor)])) },
-    factor, workingDays: periodWorking.length, paidDays, lwpDays, extraLines, inputsByCode, reimbursementLines, statutory,
+    factor, workingDays: periodWorking.length, paidDays, lwpDays, extraLines, inputsByCode, reimbursementLines, statutory, rounding: await roundingFor(emp.tenantId),
   } as any)
   warnings.push(...result.warnings)
   const fullMonth = runPayrollEngine({
     rules: engineRules(), contract: { wageMonthly: fullWage, fullWageMonthly: fullWage, ctcAnnual: contract.ctcAnnual, variablePayPercent: contract.variablePayPercent, comp: { ...(contract.components ?? {}) } },
-    factor: 1, workingDays: periodWorking.length, paidDays: periodWorking.length, lwpDays: 0, extraLines: [], inputsByCode, statutory,
+    factor: 1, workingDays: periodWorking.length, paidDays: periodWorking.length, lwpDays: 0, extraLines: [], inputsByCode, statutory, rounding: await roundingFor(emp.tenantId),
   } as any)
 
   const payLines: any[] = await applyFlexi(emp.id, contract.salaryStructure, result.lines) // the approved flexi split of the pot line

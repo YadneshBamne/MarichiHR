@@ -52,6 +52,8 @@ export interface EngineInput {
   reimbursementLines?: EngineReimbursementLine[]
   // Statutory tables in force for the pay period (and India year-to-date figures) behind the tax functions
   statutory?: StatutoryContext
+  // 'whole': every amount on the payslip is rounded to a whole currency unit (4000.29 becomes 4000); default 'none' keeps cents
+  rounding?: 'none' | 'whole'
 }
 
 export interface EngineLine {
@@ -82,6 +84,7 @@ export interface EngineResult {
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
 export function runPayrollEngine(input: EngineInput): EngineResult {
+  const rnd = input.rounding === 'whole' ? (n: number) => Math.round(n + Number.EPSILON * Math.sign(n)) : round2
   const categories: Record<string, number> = {
     BASIC: 0, ALW: 0, GROSS: 0, EMP_CONTRIB: 0, DED: 0, TAX: 0, NET: 0,
   }
@@ -92,9 +95,9 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
 
   // Pre-seed overtime + approved payroll inputs so GROSS / DED rules include them
   for (const extra of input.extraLines) {
-    const amount = round2(extra.amount)
-    categories[extra.categoryCode] = round2((categories[extra.categoryCode] ?? 0) + amount)
-    rulesAmounts[extra.code] = round2((rulesAmounts[extra.code] ?? 0) + amount)
+    const amount = rnd(extra.amount)
+    categories[extra.categoryCode] = rnd((categories[extra.categoryCode] ?? 0) + amount)
+    rulesAmounts[extra.code] = rnd((rulesAmounts[extra.code] ?? 0) + amount)
     lines.push({
       code: extra.code,
       name: extra.name,
@@ -165,8 +168,8 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
       throw new Error(`Rule ${rule.code} failed: ${e.message}`)
     }
 
-    amount = round2(amount)
-    categories[rule.categoryCode] = round2((categories[rule.categoryCode] ?? 0) + amount)
+    amount = rnd(amount)
+    categories[rule.categoryCode] = rnd((categories[rule.categoryCode] ?? 0) + amount)
     rulesAmounts[rule.code] = amount
     ranCategories.add(rule.categoryCode)
 
@@ -189,9 +192,9 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
 
   const gross = ranCategories.has('GROSS')
     ? categories.GROSS
-    : round2(categories.BASIC + categories.ALW)
-  const totalDeductions = round2(categories.DED + categories.TAX)
-  const computedNet = round2(gross - totalDeductions)
+    : rnd(categories.BASIC + categories.ALW)
+  const totalDeductions = rnd(categories.DED + categories.TAX)
+  const computedNet = rnd(gross - totalDeductions)
   const netBeforeReimbursements = ranCategories.has('NET') ? categories.NET : computedNet
 
   if (!ranCategories.has('BASIC')) warnings.push('Structure has no BASIC rule')
@@ -204,8 +207,8 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
   // Reimbursements are added to the final net only, after tax
   let reimbursementTotal = 0
   ;(input.reimbursementLines ?? []).forEach((r, i) => {
-    const amount = round2(r.amount)
-    reimbursementTotal = round2(reimbursementTotal + amount)
+    const amount = rnd(r.amount)
+    reimbursementTotal = rnd(reimbursementTotal + amount)
     lines.push({
       code: `REIMB_${i + 1}`,
       name: `Reimbursement — ${r.categoryName} (${r.expenseDate})`,
@@ -218,7 +221,7 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
       appearsOnPayslip: true,
     })
   })
-  const netPay = round2(netBeforeReimbursements + reimbursementTotal)
+  const netPay = rnd(netBeforeReimbursements + reimbursementTotal)
 
   return { lines, gross, totalDeductions, netPay, reimbursementTotal, categories, warnings }
 }
