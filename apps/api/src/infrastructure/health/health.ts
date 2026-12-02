@@ -68,7 +68,7 @@ async function snapshot() {
     features: {
       scheduledJobs: env.JOBS_ENABLED === 'true' || !IS_MONGO,
       eventDelivery: IS_MONGO ? env.EVENT_PUMP !== 'false' : true,
-      email: env.EMAIL_TRANSPORT === 'smtp' ? 'smtp' : env.EMAIL_TRANSPORT === 'resend' ? 'resend' : 'log only',
+      email: env.EMAIL_TRANSPORT === 'smtp' ? 'smtp' : env.EMAIL_TRANSPORT === 'mandrill' ? 'mandrill' : env.EMAIL_TRANSPORT === 'resend' ? 'resend' : 'log only (no email is sent)',
       storage: env.STORAGE_PROVIDER === 'cloudinary' ? on(env.CLOUDINARY_API_SECRET) : on(env.S3_SECRET_KEY),
       webPush: env.PUSH_ENABLED === 'true' && on(env.VAPID_PRIVATE_KEY),
       assistant: on(env.ANTHROPIC_API_KEY),
