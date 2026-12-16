@@ -50,6 +50,8 @@ export function createApp() {
   app.use(redactSensitiveResponse)
   // Biometric terminals (ZKTeco, eSSL and the like) push plain text, so this sits before the JSON and form parsers
   if (process.env.DB_PROVIDER === 'mongo') app.use('/iclock', require('./modules/devices/adms.router').admsRouter)
+  // Hikvision face terminals post their events here (JSON, XML or multipart with a photo)
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/hik', require('./modules/devices/hikvision.router').hikvisionRouter)
   app.use(express.json({ limit: '10mb' }))
   app.use(express.urlencoded({ extended: true }))
 

@@ -56,6 +56,15 @@ function Terminals() {
           : <p className="dim" style={{ margin: 0, fontSize: 13 }}>Many terminals can only speak plain http and cannot use the address above. If yours has no HTTPS option, ask your administrator for the plain-http address (it needs to be switched on for the server).</p>}
         <p className="dim" style={{ margin: 0, fontSize: 13 }}>Makes that work this way include ZKTeco, eSSL, Realtime and Matrix. Check the first terminal punches arrive before you buy more.</p>
       </div>
+      <div className="card" style={{ padding: 20, display: 'grid', gap: 8 }}>
+        <h2 style={{ fontSize: 17 }}>Hikvision face terminals</h2>
+        <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 4 }}>
+          <li>Add the terminal below with the serial number from its label. Each terminal gets its own address, shown on its card.</li>
+          <li>Open the terminal's web page and go to <strong>Network › Advanced › HTTP Listening</strong> (Event Alarm Server). Enter that address: the host, the port, and the path after it.</li>
+          <li>Give each person an ID in the People tab, and enrol them on the terminal with the same ID (Employee ID).</li>
+        </ol>
+        <p className="dim" style={{ margin: 0, fontSize: 13 }}>Only the person's ID and the time come here. The photo the terminal may attach is thrown away. Some terminals cannot use https: the same plain-http address as above applies.</p>
+      </div>
       {list.data?.map((d) => <Row key={d.id} d={d} locations={loc.data ?? []} busy={save.isPending} onSave={(v) => save.mutate({ ...d, ...v })} onRemove={() => { if (window.confirm(`Remove ${d.name}? Punches already recorded stay in attendance.`)) remove.mutate(d.id) }} />)}
       <div className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
         <h2 style={{ fontSize: 17 }}>Add a terminal</h2>
@@ -85,6 +94,7 @@ function Row({ d, locations, busy, onSave, onRemove }: { d: any; locations: any[
         <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}><span className={`pill ${state[0]}`}>{state[1]}</span><span className="pill mute">{d.punchesToday} punches in 24 h</span></span>
       </div>
       <span className="dim" style={{ fontSize: 13 }}>{d.lastSeenAt ? `Last heard from ${ago(d.lastSeenAt)}` : 'It has not connected yet. Check the terminal settings above.'}{d.lastPunchAt ? ` · last punch ${when(d.lastPunchAt)}` : ''}{d.firmware ? ` · software ${d.firmware}` : ''}</span>
+      {d.hikvisionPath && <span className="dim" style={{ fontSize: 13 }}>Hikvision address: host <code>{apiHost()}</code>, path <code>{d.hikvisionPath}</code> (keep it private: it is the terminal's key)</span>}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
         <div className="field"><label htmlFor={`n-${d.id}`}>Name</label><input id={`n-${d.id}`} className="input" value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div className="field"><label htmlFor={`l-${d.id}`}>Work location</label><select id={`l-${d.id}`} className="input" value={loc} onChange={(e) => setLoc(e.target.value)}><option value="">Not set</option>{locations.map((l: any) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></div>

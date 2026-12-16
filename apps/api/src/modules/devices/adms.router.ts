@@ -32,8 +32,9 @@ export const deviceIndexes = () => (indexes ??= Promise.all([
   col('device_punches').createIndex({ tenantId: 1, status: 1, at: -1 }),
 ]).catch((e) => { indexes = null; throw e }))
 
-async function deviceOf(req: any): Promise<any | null> {
-  const sn = serialOf(req.query.SN)
+async function deviceOf(req: any): Promise<any | null> { return deviceBySerial(req.query.SN) }
+export async function deviceBySerial(serial: unknown): Promise<any | null> {
+  const sn = serialOf(serial)
   if (!sn || sn.length > 40) return null
   await deviceIndexes()
   const d: any = await col('biometric_devices').findOne({ serial: sn, active: true } as any)
@@ -42,10 +43,10 @@ async function deviceOf(req: any): Promise<any | null> {
   if (!(await tenantHasFeature(d.tenantId, 'biometricDevices')) || !(await tenantModules(d.tenantId)).includes('attendance')) return null
   return d
 }
-const touch = (d: any, req: any, extra: object = {}) => col('biometric_devices').updateOne({ _id: d._id } as any, { $set: { lastSeenAt: new Date(), lastIp: req.ip ?? null, ...extra } })
+export const touch = (d: any, req: any, extra: object = {}) => col('biometric_devices').updateOne({ _id: d._id } as any, { $set: { lastSeenAt: new Date(), lastIp: req.ip ?? null, ...extra } })
 
 // The terminal's timestamps are its own wall clock: read them in the terminal's timezone (default: the company's)
-async function instantOf(d: any, ymd: string, hms: string): Promise<Date> {
+export async function instantOf(d: any, ymd: string, hms: string): Promise<Date> {
   const tz = d.timezone || (await getTenantTimezone(d.tenantId))
   const base = zonedTimeToUtc(ymd, hms.slice(0, 5), tz)
   return new Date(base.getTime() + Number(hms.slice(6, 8)) * 1000)

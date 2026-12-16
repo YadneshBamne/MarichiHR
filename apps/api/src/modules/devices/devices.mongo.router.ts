@@ -9,6 +9,7 @@ import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { AppError } from '../../shared/utils/AppError'
 import { Employee, AuditLog } from '../../infrastructure/mongo/mongo'
 import { deviceIndexes, replayUnknown, serialOf } from './adms.router'
+import { hikPath } from './hikvision.router'
 
 // Biometric terminals: HR registers each terminal by its serial number and gives every person the ID they use on it (the PIN); the
 // terminal then pushes punches to /iclock (adms.router.ts). Punches land in attendance like any other. Terminals nobody has registered
@@ -31,7 +32,7 @@ async function checkBody(tenantId: string, b: z.infer<typeof Body>) {
   if (b.timezone && !validZone(b.timezone)) throw new AppError('That timezone is not recognised (use a name like Africa/Lusaka)', 400)
   if (b.workLocationId && !(await col('work_locations').findOne({ _id: b.workLocationId, tenantId } as any))) throw new AppError('Work location not found', 404)
 }
-const view = (d: any, punchesToday = 0) => ({ id: d._id, name: d.name, serial: d.serial, workLocationId: d.workLocationId ?? null, timezone: d.timezone ?? null, active: d.active !== false, firmware: d.firmware ?? null, lastSeenAt: d.lastSeenAt ?? null, lastPunchAt: d.lastPunchAt ?? null, online: !!d.lastSeenAt && Date.now() - new Date(d.lastSeenAt).getTime() < 5 * 60000, punchesToday })
+const view = (d: any, punchesToday = 0) => ({ id: d._id, name: d.name, serial: d.serial, workLocationId: d.workLocationId ?? null, timezone: d.timezone ?? null, active: d.active !== false, firmware: d.firmware ?? null, lastSeenAt: d.lastSeenAt ?? null, lastPunchAt: d.lastPunchAt ?? null, brand: d.brand ?? null, hikvisionPath: hikPath(d.serial), online: !!d.lastSeenAt && Date.now() - new Date(d.lastSeenAt).getTime() < 5 * 60000, punchesToday })
 
 // How to point a terminal at this server. DEVICE_PUSH_HOST and DEVICE_PUSH_PORT name a plain-http entry for terminals that cannot use https.
 devicesRouter.get('/setup', asyncHandler(async (_req, res) => {
