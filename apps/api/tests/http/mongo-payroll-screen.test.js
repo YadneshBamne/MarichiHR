@@ -84,6 +84,8 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 200)}`
     check(rev.status === 200 && rev.data.inRun === 2 && rev.data.expected >= 5 && rev.data.leftOut >= 3, `the summary counts who is in and who is left out (${JSON.stringify([rev.data?.inRun, rev.data?.expected, rev.data?.leftOut])})`)
     check(grp('left_out')?.people.some((p) => p.name === 'Nora Nocontract' && p.detail === 'No current contract'), 'left-out people come with a plain reason')
     check(grp('no_bank')?.people.some((p) => p.name === 'Ned Nobank'), 'no bank details is a group with the person in it')
+    const note = rev.data?.groups?.find((g) => g.key.startsWith('other'))
+    check(!note || /^[0-9a-f-]{36}$/.test(note.people[0].id), 'notes from the calculation link to real people, so a person is counted once')
     check(!grp('pending_inputs') && grp('manual')?.people.some((p) => p.name === 'Mary Banda'), 'the approved extra item shows as information only')
     check(rev.data.blockers === 0 && rev.data.needsLook >= 4, `it counts what needs a look (${rev.data?.needsLook})`)
     check((await call('GET', `/payroll/cycles/${cid}/review`, maryT)).status === 403, 'an employee cannot open the review')

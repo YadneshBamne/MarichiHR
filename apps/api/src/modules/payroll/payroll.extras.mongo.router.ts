@@ -186,6 +186,9 @@ payrollExtrasRouter.get('/cycles/:id/review', validate(z.object({ params: idp })
     const kind = /^No attendance records/.test(w) ? 'No attendance records for this period, so they are paid for the full period' : w.replace(/\d{4}-\d{2}-\d{2}/g, 'a day')
     noted.set(kind, [...(noted.get(kind) ?? []), { id: who, name: who.replace(/^\S+\s/, ''), code: who.split(' ')[0], detail: w }])
   }
+  // the notes are keyed by employee code and name: find the real ids so each person links to their profile and is counted once
+  const idOf = new Map<string, string>(((await Employee.find({ tenantId, employeeCode: { $in: [...new Set([...noted.values()].flat().map((p) => p.code))] } }).select('employeeCode').lean()) as any[]).map((e) => [e.employeeCode, e._id]))
+  for (const list of noted.values()) for (const p of list) p.id = idOf.get(p.code) ?? p.id
   let n = 0
   for (const [kind, people] of noted) g(`other${n++}`, kind.length > 110 ? kind.slice(0, 107) + '…' : kind, 'The calculation noticed this and did what it says. Check it is what you want.', 'check', people.map((p) => ({ ...p, detail: p.detail === kind ? undefined : p.detail })))
   g('lwp', 'Unpaid leave', 'Pay is lower because of unpaid leave days.', 'info', rows.filter((r) => r.flags.includes('lwp_days')).map((r) => row(r, `${r.lwpDays} day${r.lwpDays === 1 ? '' : 's'}`)))
