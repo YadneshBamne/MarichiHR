@@ -44,6 +44,8 @@ async function login(owner, id, email, roles) {
     check(cat.status === 200 && keys === 'africastalking,quickbooks,sage,twilio,xero,zoho', `six connectors are listed (${keys})`)
     check(/\/api\/v1\/connections\/callback$/.test(cat.data.redirectUri), 'the sign-in return address is shown for the vendor app')
     const item = (k) => cat.data.items.find((i) => i.key === k)
+    // every connector must work when the server calls it without passing its own fetch (a missing default broke Xero once)
+    for (const k of ['quickbooks', 'xero', 'zoho', 'sage']) { const c = require('../../dist/integrations/connections/registry').erpOf(k); check(c && c.accounts.length <= 1 && c.refresh.length <= 1 && c.pushJournal.length <= 2 && c.exchangeCode.length <= 1, `${k}: accounts, refresh, push and exchange default to the real fetch`) }
     check(item('quickbooks').platformReady === true && item('xero').platformReady === false, 'an accounting system is "ready" only when the server has its app keys')
 
     // ═════ accounting system sign-in ═════

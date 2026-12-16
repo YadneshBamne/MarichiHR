@@ -77,7 +77,7 @@ export const xero: ErpConnector = {
     return { ...t, ...n, refreshToken: n.refreshToken ?? t.refreshToken }
   },
 
-  accounts: listAccounts,
+  accounts: (t, f = fetch) => listAccounts(t, f),
 
   async pushJournal(t, j: Journal, f = fetch) {
     if (cents(j.totals.debit) !== cents(j.totals.credit)) throw new Error('The journal does not balance, so it was not sent to Xero')
