@@ -121,9 +121,31 @@ export const resendTransport: Transport = {
   },
 }
 
+// WHATSAPP_PROVIDER=marichitalks: the approved template is sent through its MarichiTalks "API campaign" (one call per message). The
+// campaign id is the template name, the account key is MARICHITALKS_API_KEY, and the two template values are {{1}} first name and
+// {{2}} a one-line detail, the same as for Meta. MARICHITALKS_URL overrides the address (tests).
+export async function sendViaMarichiTalks(msg: OutboundMessage, fetchFn: typeof fetch = fetch) {
+  const key = process.env.MARICHITALKS_API_KEY
+  if (!key) throw new Error('WhatsApp is not configured (MARICHITALKS_API_KEY)')
+  if (!msg.to.phone) throw new Error('Recipient has no mobile number')
+  const t = templateFor(msg.type ?? '')
+  const firstName = waVar(msg.to.name.split(' ')[0] || msg.to.name, 60)
+  const res = await fetchFn(process.env.MARICHITALKS_URL || 'https://api.marichitalks.com/whatsapp-campaigns/send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      apiKey: key, campaignId: t.name, campaignName: t.name, destination: msg.to.phone.replace(/[^\d]/g, ''), userName: firstName,
+      templateParams: [firstName, waVar(detailFor(msg.type ?? '', msg.subject))], source: 'marichihr',
+      media: {}, buttons: [], carouselCards: [], location: {}, attributes: {}, paramsFallbackValue: {},
+    }),
+  })
+  const body: any = await res.json().catch(() => null)
+  // never put the request (it holds the key) in an error: only the status and the service's own message
+  if (!res.ok || body?.success === false || (typeof body?.statusCode === 'number' && body.statusCode >= 400)) throw new Error(`MarichiTalks responded ${res.status}${body?.message ? `: ${String(body.message).slice(0, 200)}` : ''}`)
+}
 export const whatsappTransport: Transport = {
   name: 'whatsapp',
   async send(msg) {
+    if (process.env.WHATSAPP_PROVIDER === 'marichitalks') return sendViaMarichiTalks(msg)
     const token = process.env.WHATSAPP_TOKEN
     const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID
     if (!token || !phoneId) throw new Error('WhatsApp is not configured (WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID)')
