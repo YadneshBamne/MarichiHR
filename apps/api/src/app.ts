@@ -71,7 +71,8 @@ export function createApp() {
     // The public careers page: no sign-in, only published openings of a company that switched it on
     app.use('/api/v1/public/careers', require('./modules/recruitment/careers.mongo.router').careersPublicRouter)
     app.use('/api/v1/holidays/optional', require('./modules/holidays/optional.mongo.router').optionalHolidaysRouter)
-    app.use('/api/v1/helpdesk', require('./modules/helpdesk/helpdesk.mongo.router').helpdeskRouter)
+    app.use('/api/v1/notification-settings', require('./modules/notifications/notification-settings.mongo.router').notificationSettingsRouter)
+    app.use('/api/v1/helpdesk',require('./modules/helpdesk/helpdesk.mongo.router').helpdeskRouter)
     app.use('/api/v1/alumni', require('./modules/alumni/alumni.mongo.router').alumniRouter)
     app.use('/api/v1/sso', require('./modules/auth/oidc.sso').ssoRouter)
     app.use('/api/v1/geomark', require('./modules/geomark/geomark.mongo.router').geomarkRouter)

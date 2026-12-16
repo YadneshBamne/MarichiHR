@@ -8,6 +8,7 @@ import { hrScope } from '../../shared/utils/access.mongo'
 import { z } from 'zod'
 import { validate } from '../../middleware/validate.middleware'
 import { CATEGORIES } from '../../infrastructure/notifications/preferences'
+import { getSettings, platformChannels } from '../../infrastructure/notifications/notify.settings'
 import { pushPublicKey, subscribe, unsubscribe } from '../../infrastructure/notifications/push'
 import { prisma as mongoPrisma } from '../../infrastructure/database/prisma.mongo'
 import { prisma } from '../../infrastructure/database/prisma.stub' // a .mongo file needs the stub to get the Prisma-compatible client
@@ -224,24 +225,31 @@ type Prefs = Record<string, { email?: boolean; whatsapp?: boolean; push?: boolea
 notificationsRouter.get('/preferences', asyncHandler(async (req, res) => {
   const u: any = await User.findOne({ _id: req.user!.userId, tenantId: req.user!.tenantId }).select('notifyPrefs').lean()
   const prefs = (u?.notifyPrefs ?? {}) as Prefs
-  const on = (process.env.NOTIFY_CHANNELS || 'email').split(',').map((c) => c.trim())
+  // a channel shows here only when the server offers it AND the company has switched it on
+  const plat = platformChannels(), cfg = await getSettings(req.user!.tenantId)
   res.json({ success: true, data: {
-    channels: { email: on.includes('email'), whatsapp: on.includes('whatsapp'), push: !!pushPublicKey() },
+    channels: { email: plat.email && (cfg?.s.email.enabled ?? true), whatsapp: plat.whatsapp && (cfg?.s.whatsapp.enabled ?? true), push: !!pushPublicKey() && (cfg?.s.push.enabled ?? true) },
+    whatsappConsent: !!(prefs as any).whatsappConsent,
     devices: await mongoPrisma.pushSubscription.count({ where: { userId: req.user!.userId } }),
-    categories: CATEGORIES.map((c) => ({ key: c.key, label: c.label, hint: c.hint, mandatory: c.mandatory, email: c.mandatory || prefs[c.key]?.email !== false, whatsapp: c.mandatory || prefs[c.key]?.whatsapp !== false, push: c.mandatory || prefs[c.key]?.push !== false })),
+    categories: CATEGORIES.map((c) => ({ key: c.key, label: c.label, hint: c.hint, mandatory: c.mandatory, email: c.mandatory || prefs[c.key]?.email !== false, whatsapp: prefs[c.key]?.whatsapp !== false, push: c.mandatory || prefs[c.key]?.push !== false })),
   } })
 }))
 const Channel = z.object({ email: z.boolean().optional(), whatsapp: z.boolean().optional(), push: z.boolean().optional() }).strict()
-const PrefsBody = z.object({ prefs: z.object(Object.fromEntries(CATEGORIES.map((c) => [c.key, Channel.optional()]))).strict() }).strict()
+const PrefsBody = z.object({ prefs: z.object(Object.fromEntries(CATEGORIES.map((c) => [c.key, Channel.optional()]))).strict().optional(), whatsappConsent: z.boolean().optional() }).strict()
 notificationsRouter.put('/preferences', validate(z.object({ body: PrefsBody })), asyncHandler(async (req, res) => {
   const { userId, tenantId } = req.user!
   const u: any = await User.findOne({ _id: userId, tenantId }).select('notifyPrefs').lean()
   if (!u) throw new AppError('User not found', 404)
   const merged: Record<string, unknown> = { ...(u.notifyPrefs ?? {}) }
-  for (const [k, v] of Object.entries(req.body.prefs as Record<string, object | undefined>)) {
-    if (!v || CATEGORIES.find((c) => c.key === k)?.mandatory) continue // mandatory categories cannot be switched off
-    merged[k] = { ...((merged[k] as object) ?? {}), ...v }
+  for (const [k, v] of Object.entries((req.body.prefs ?? {}) as Record<string, { email?: boolean; whatsapp?: boolean; push?: boolean } | undefined>)) {
+    if (!v) continue
+    // pay and policy email and phone alerts cannot be switched off; WhatsApp is always the person's own choice
+    const mandatory = CATEGORIES.find((c) => c.key === k)?.mandatory
+    merged[k] = { ...((merged[k] as object) ?? {}), ...(mandatory ? (v.whatsapp === undefined ? {} : { whatsapp: v.whatsapp }) : v) }
   }
+  // Agreeing to WhatsApp is the person's own tick; nobody is messaged before it
+  if (req.body.whatsappConsent === true) merged.whatsappConsent = { at: new Date().toISOString() }
+  if (req.body.whatsappConsent === false) delete merged.whatsappConsent
   await User.updateOne({ _id: userId, tenantId }, { $set: { notifyPrefs: merged } })
   res.json({ success: true, data: merged })
 }))

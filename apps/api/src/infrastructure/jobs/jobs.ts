@@ -149,6 +149,11 @@ export const JOBS: Record<string, { pattern: string; description: string; run: (
     description: 'Helpdesk: tickets resolved for 7 days close by themselves; a ticket past its response target is flagged and HR is told once (MongoDB API)',
     run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/helpdesk/helpdesk.mongo.router').helpdeskMaintenance(t) : 0),
   },
+  'notify-held': {
+    pattern: '*/10 * * * *',
+    description: 'Notifications: WhatsApp and phone alerts held for quiet hours are sent once the hours end (MongoDB API)',
+    run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../notifications/notify.held').sendHeld(t) : 0),
+  },
   'goal-reminders': {
     pattern: '0 5 * * *',
     description: 'Goals: a deadline within 3 days or passed, a goal waiting 3 days for acceptance, and an agreed goal whose cycle ended without a review each get one reminder a day (MongoDB API)',

@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 import { prisma } from '../database/prisma'
-import { wants } from './preferences'
+import { getSettings, decide, reserveWhatsApp, warnedAt80, adminUserIds, validNumber } from './notify.settings'
 import { pushEnabled, pushTo } from './push'
 import { templateFor, waVar, detailFor } from './whatsapp-templates'
 
@@ -175,7 +175,7 @@ export const whatsappTransport: Transport = {
 // The email transport chosen by EMAIL_TRANSPORT (also used by mails that are not notifications: password reset, welcome)
 export const emailTransport = (): Transport => process.env.EMAIL_TRANSPORT === 'smtp' ? smtpTransport : process.env.EMAIL_TRANSPORT === 'mandrill' ? mandrillTransport : process.env.EMAIL_TRANSPORT === 'resend' ? resendTransport : logTransport
 
-function transportsFor(): Record<string, Transport> {
+export function transportsFor(): Record<string, Transport> {
   const channels = (process.env.NOTIFY_CHANNELS || 'email').split(',').map((c) => c.trim()).filter(Boolean)
   const out: Record<string, Transport> = {}
   for (const c of channels) {
@@ -207,6 +207,8 @@ export async function notify(input: NotifyInput) {
     select: { id: true, email: true, fullName: true, notifyPrefs: true, employee: { select: { mobileWork: true, mobilePersonal: true } } },
   })
   const transports = transportsFor()
+  const cfg = await getSettings(input.tenantId) // the company's own choices (null on the Postgres API)
+  const now = new Date()
   const created = []
 
   for (const user of users) {
@@ -227,12 +229,21 @@ export async function notify(input: NotifyInput) {
     const deliveries = []
     let attachments: { filename: string; content: Buffer }[] | undefined
     for (const [channel, transport] of Object.entries(transports)) {
-      if (!wants(user.notifyPrefs, input.type, channel as 'email' | 'whatsapp')) {
-        deliveries.push({ channel, transport: transport.name, status: 'skipped', reason: 'preference' })
+      const phone = user.employee?.mobileWork || user.employee?.mobilePersonal
+      const d = decide({ channel: channel as 'email' | 'whatsapp', s: cfg?.s ?? null, type: input.type, prefs: user.notifyPrefs, consent: !!(user.notifyPrefs as any)?.whatsappConsent, hasNumber: validNumber(phone), now, tz: cfg?.tz ?? 'UTC' })
+      if (!d.send) {
+        deliveries.push(d.holdUntil ? { channel, transport: transport.name, status: 'held', reason: d.reason, sendAt: d.holdUntil.toISOString() } : { channel, transport: transport.name, status: 'skipped', reason: d.reason })
         continue
       }
+      if (channel === 'whatsapp' && cfg) {
+        const r = await reserveWhatsApp(input.tenantId, cfg.s.whatsapp.monthlyLimit)
+        if (!r.ok) { deliveries.push({ channel, transport: transport.name, status: 'skipped', reason: 'The monthly WhatsApp limit is reached' }); continue }
+        if (await warnedAt80(input.tenantId, r.used, cfg.s.whatsapp.monthlyLimit)) {
+          adminUserIds(input.tenantId).then((ids) => notify({ tenantId: input.tenantId, userIds: ids, type: 'system.whatsapp_limit', title: 'WhatsApp is 80% used this month', body: `${r.used} of ${cfg.s.whatsapp.monthlyLimit} WhatsApp messages are used. At the limit, WhatsApp stops until next month; email and the bell keep working. You can raise the limit in Settings > Notifications.`, link: '/settings/notifications' })).catch(() => null)
+        }
+      }
       const msg: OutboundMessage = {
-        to: { name: user.fullName, email: user.email, phone: user.employee?.mobileWork || user.employee?.mobilePersonal },
+        to: { name: user.fullName, email: user.email, phone },
         subject: input.title,
         text: input.body,
         type: input.type,
@@ -249,9 +260,12 @@ export async function notify(input: NotifyInput) {
       }
     }
     // Push to the person's phones and browsers that asked for it
-    if (pushEnabled() && wants(user.notifyPrefs, input.type, 'push')) {
-      const p = await pushTo(user.id, { title: input.title, body: input.body, link: input.link })
-      if (p.devices) deliveries.push({ channel: 'push', transport: 'webpush', status: p.sent ? 'sent' : 'failed', devices: p.devices, at: new Date().toISOString() })
+    if (pushEnabled()) {
+      const d = decide({ channel: 'push', s: cfg?.s ?? null, type: input.type, prefs: user.notifyPrefs, consent: false, hasNumber: false, now, tz: cfg?.tz ?? 'UTC' })
+      if (d.send) {
+        const p = await pushTo(user.id, { title: input.title, body: input.body, link: input.link })
+        if (p.devices) deliveries.push({ channel: 'push', transport: 'webpush', status: p.sent ? 'sent' : 'failed', devices: p.devices, at: new Date().toISOString() })
+      } else if (d.holdUntil) deliveries.push({ channel: 'push', transport: 'webpush', status: 'held', reason: d.reason, sendAt: d.holdUntil.toISOString() })
     }
     created.push(await prisma.notification.update({ where: { id: row.id }, data: { deliveries } }))
   }

@@ -6,12 +6,12 @@ import { useToast } from '../components/ui/Toast'
 import { useReveal } from '../lib/motion'
 
 // Per-person delivery choices. The bell always keeps every notification; these switch email / WhatsApp / push per
-// category. Mandatory categories (pay, policies) always go out on every channel the company has switched on.
+// category. Pay and policy messages always reach you by email and phone alerts; WhatsApp is always your own choice, and only after you agree.
 type Ch = 'email' | 'whatsapp' | 'push'
 interface Category { key: string; label: string; hint: string; mandatory: boolean; email: boolean; whatsapp: boolean; push: boolean }
-interface Prefs { channels: Record<Ch, boolean>; devices: number; categories: Category[] }
+interface Prefs { channels: Record<Ch, boolean>; whatsappConsent: boolean; devices: number; categories: Category[] }
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
-const LABEL: Record<Ch, string> = { email: 'Email', whatsapp: 'WhatsApp', push: 'Push' }
+const LABEL: Record<Ch, string> = { email: 'Email', whatsapp: 'WhatsApp', push: 'Phone alerts' }
 
 // The VAPID key arrives base64url; the browser wants bytes
 const toBytes = (b64: string) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)) }
@@ -58,25 +58,27 @@ export default function NotificationSettingsPage() {
     onSuccess: () => { toast('Saved'); qc.invalidateQueries({ queryKey: ['notify-prefs'] }) },
     onError: (e) => toast(errMsg(e), 'error'),
   })
+  const consent = useMutation({ mutationFn: (v: boolean) => api.put('/notifications/preferences', { whatsappConsent: v }), onSuccess: (_r, v) => { toast(v ? 'WhatsApp messages are on' : 'WhatsApp messages are off'); qc.invalidateQueries({ queryKey: ['notify-prefs'] }) }, onError: (e) => toast(errMsg(e), 'error') })
   const channels = data ? (['email', 'whatsapp', 'push'] as const).filter((c) => data.channels[c]) : []
   return (
     <div ref={root}>
-      <PageHeader title="Notification settings" sub="Everything always lands in the bell. Choose what else reaches you by email, WhatsApp or push." />
+      <PageHeader title="Notification settings" sub="Every message always appears inside MarichiHR. Choose what else reaches you by email, WhatsApp or phone alerts." />
       {isLoading || !data ? <div className="skeleton" style={{ height: 220, borderRadius: 22 }} /> : (
         <div style={{ display: 'grid', gap: 'var(--gap)' }}>
-          {data.channels.push && <section data-card className="card" style={{ padding: 18, display: 'grid', gap: 6 }}><h3 style={{ fontSize: 16 }}>Push notifications</h3><ThisDevice onChange={() => qc.invalidateQueries({ queryKey: ['notify-prefs'] })} />{data.devices > 0 && <span className="dim" style={{ fontSize: 12 }}>On for {data.devices} device{data.devices === 1 ? '' : 's'}.</span>}</section>}
+          {data.channels.push && <section data-card className="card" style={{ padding: 18, display: 'grid', gap: 6 }}><h3 style={{ fontSize: 16 }}>Phone alerts</h3><ThisDevice onChange={() => qc.invalidateQueries({ queryKey: ['notify-prefs'] })} />{data.devices > 0 && <span className="dim" style={{ fontSize: 12 }}>On for {data.devices} device{data.devices === 1 ? '' : 's'}.</span>}</section>}
+          {data.channels.whatsapp && <section data-card className="card" style={{ padding: 18, display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}><div style={{ flex: 1, minWidth: 220 }}><h3 style={{ fontSize: 16 }}>WhatsApp</h3><span className="dim" style={{ fontSize: 13 }}>{data.whatsappConsent ? 'You agreed to get short WhatsApp messages with a link to the right page. Tick or untick the kinds below.' : 'Your company can send short WhatsApp messages with a link to the right page. Nothing is sent until you agree here.'}</span></div><button className={`btn btn-sm ${data.whatsappConsent ? 'btn-ghost' : 'btn-primary'}`} disabled={consent.isPending} onClick={() => consent.mutate(!data.whatsappConsent)}>{data.whatsappConsent ? 'Stop WhatsApp messages' : 'Yes, message me on WhatsApp'}</button></section>}
           <section data-card className="card" style={{ padding: 8, overflowX: 'auto' }}>
-            {!channels.length && <p className="dim" style={{ padding: 14, fontSize: 13 }}>Your company has not switched on email, WhatsApp or push yet, so notifications only appear in the bell. Your choices here apply as soon as it does.</p>}
+            {!channels.length && <p className="dim" style={{ padding: 14, fontSize: 13 }}>Your company has not switched on email, WhatsApp or phone alerts, so messages only appear inside MarichiHR. Your choices here apply as soon as it does.</p>}
             <table className="tbl" style={{ width: '100%', minWidth: 480 }}>
-              <thead><tr><th>Category</th><th style={{ textAlign: 'center' }}>Bell</th>{channels.map((ch) => <th key={ch} style={{ textAlign: 'center' }}>{LABEL[ch]}</th>)}</tr></thead>
+              <thead><tr><th>Kind of message</th><th style={{ textAlign: 'center' }}>Inside MarichiHR</th>{channels.map((ch) => <th key={ch} style={{ textAlign: 'center' }}>{LABEL[ch]}</th>)}</tr></thead>
               <tbody>
                 {data.categories.map((c) => (
                   <tr key={c.key}>
-                    <td><div style={{ fontWeight: 500 }}>{c.label}{c.mandatory && <span className="pill mute" style={{ marginLeft: 8 }}>Always on</span>}</div><div className="dim" style={{ fontSize: 12 }}>{c.hint}</div></td>
-                    <td style={{ textAlign: 'center' }}><input type="checkbox" checked disabled aria-label={`${c.label} in the bell`} /></td>
+                    <td><div style={{ fontWeight: 500 }}>{c.label}{c.mandatory && <span className="pill mute" style={{ marginLeft: 8 }}>Always by email</span>}</div><div className="dim" style={{ fontSize: 12 }}>{c.hint}</div></td>
+                    <td style={{ textAlign: 'center' }}><input type="checkbox" checked disabled aria-label={`${c.label} inside MarichiHR`} /></td>
                     {channels.map((ch) => (
                       <td key={ch} style={{ textAlign: 'center' }}>
-                        <input type="checkbox" aria-label={`${c.label} by ${LABEL[ch]}`} checked={c.mandatory || c[ch]} disabled={c.mandatory || save.isPending} onChange={(e) => save.mutate({ ...c, [ch]: e.target.checked })} />
+                        <input type="checkbox" aria-label={`${c.label} by ${LABEL[ch]}`} checked={ch === 'whatsapp' ? data.whatsappConsent && c.whatsapp : c.mandatory || c[ch]} disabled={(c.mandatory && ch !== 'whatsapp') || save.isPending || (ch === 'whatsapp' && !data.whatsappConsent)} onChange={(e) => save.mutate({ ...c, [ch]: e.target.checked })} />
                       </td>
                     ))}
                   </tr>

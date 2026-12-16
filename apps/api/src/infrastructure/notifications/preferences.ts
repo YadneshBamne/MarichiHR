@@ -7,7 +7,7 @@ export const CATEGORIES = [
   { key: 'people', label: 'People and records', hint: 'Profile requests, documents, contracts, hiring and exits', prefixes: ['profile.', 'document.', 'contract.', 'recruitment.', 'exit.'], mandatory: false },
   { key: 'policies', label: 'Policies', hint: 'New policies to read and acknowledge', prefixes: ['policy.'], mandatory: true },
   { key: 'workplace', label: 'Workplace', hint: 'Announcements, grievances, helpdesk tickets, timesheets, field tracking, forums and recognition', prefixes: ['announcement', 'grievance.', 'helpdesk.', 'forum.', 'kudos.', 'timesheet.', 'tracking.'], mandatory: false },
-  { key: 'other', label: 'Everything else', hint: 'Reminders and automation alerts', prefixes: [], mandatory: false },
+  { key: 'other', label: 'Reminders and other alerts', hint: 'Reminders and anything that does not fit the kinds above', prefixes: [], mandatory: false },
 ] as const
 
 export type CategoryKey = (typeof CATEGORIES)[number]['key']
@@ -16,9 +16,9 @@ export type Prefs = Partial<Record<CategoryKey, { email?: boolean; whatsapp?: bo
 export const categoryOf = (type: string): (typeof CATEGORIES)[number] =>
   CATEGORIES.find((c) => c.prefixes.some((p) => type.startsWith(p))) ?? CATEGORIES[CATEGORIES.length - 1]
 
-// Channels default to on: people opt out
+// Channels default to on: people opt out. Pay and policy stay on for email and phone alerts, but WhatsApp is always the person's own choice.
 export function wants(prefs: unknown, type: string, channel: 'email' | 'whatsapp' | 'push') {
   const c = categoryOf(type)
-  if (c.mandatory) return true
+  if (c.mandatory && channel !== 'whatsapp') return true
   return (prefs as Prefs | null)?.[c.key]?.[channel] !== false
 }
