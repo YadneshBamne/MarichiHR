@@ -34,6 +34,7 @@ export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   baseCurrency: { type: S, default: 'USD' }, fiscalYearStart: { type: D, required: true }, timezone: { type: S, default: 'UTC' },
   logoUrl: S, ssoProvider: S, legalName: S, industry: S, companySize: S, primaryCountry: S,
   notifySettings: Schema.Types.Mixed, notifyUsage: Schema.Types.Mixed, // the company's choices for email, WhatsApp and phone alerts; WhatsApp messages used this month
+  payrollChangeLimitPct: N, payrollApprovals: S, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
   payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; empty keeps cents
   attendanceStartsOn: S, // YYYY-MM-DD: the nightly job marks nobody absent before this day
   address: S, poBox: S, phone: S, mobile: S, contactEmail: S, website: S, hiddenNav: { type: [S], default: [] }, // shown on payslips; hiddenNav = menu items this company does not want
@@ -145,6 +146,7 @@ export const PayrollCycle = model('PayrollCycle', 'payroll_cycles', {
   tenantId: { type: S, required: true }, payPeriodStart: { type: D, required: true }, payPeriodEnd: { type: D, required: true }, cycleType: { type: S, default: 'monthly' },
   offCycle: { type: B, default: false }, reason: S, correctsCycleId: S, legalEntityId: S, payGroupId: S, status: { type: S, default: 'draft' }, attendanceLockedAt: D,
   approvedBy: S, approvedAt: D, financeApprovedBy: S, financeApprovedAt: D, signoffBy: S, signoffAt: D, disbursedAt: D, payslipsReleasedAt: D,
+  progress: Schema.Types.Mixed, runReport: Schema.Types.Mixed, singleApproval: B, paidAt: D, paidBy: S, paidNote: S, // run progress, who was left out and the warnings (kept after the run), one-approval mode, and when it was paid at the bank
 }, [[{ tenantId: 1, payPeriodStart: -1 }]])
 // A payslip's lines and worked-day rows are embedded: they are always read and replaced with it
 const PayslipLineSub = new Schema<any>({

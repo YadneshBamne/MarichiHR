@@ -36,7 +36,7 @@ export function shape(t: any) {
     plan: entitlements(t.plan, t.addons).plan, addons: t.addons ?? [], entitlements: entitlements(t.plan, t.addons),
     onboardedAt: t.onboardedAt, employeeCodePrefix: t.employeeCodePrefix, employeeCodeDigits: t.employeeCodeDigits,
     address: t.address ?? null, poBox: t.poBox ?? null, phone: t.phone ?? null, mobile: t.mobile ?? null, contactEmail: t.contactEmail ?? null, website: t.website ?? null,
-    hiddenNav: t.hiddenNav ?? [], attendanceStartsOn: t.attendanceStartsOn ?? null, payrollRounding: t.payrollRounding === 'whole' ? 'whole' : 'none',
+    hiddenNav: t.hiddenNav ?? [], attendanceStartsOn: t.attendanceStartsOn ?? null, payrollRounding: t.payrollRounding === 'whole' ? 'whole' : 'none', payrollApprovals: t.payrollApprovals === 'one' ? 'one' : 'two',
   }
 }
 
@@ -64,6 +64,11 @@ export const companyService = {
     const before = await load(tenantId)
     const set: Record<string, unknown> = {}
     for (const k of ['name', 'legalName', 'industry', 'companySize', 'primaryCountry', 'baseCurrency', 'timezone', 'logoUrl', 'employeeCodePrefix', 'employeeCodeDigits', 'address', 'poBox', 'phone', 'mobile', 'contactEmail', 'website', 'hiddenNav', 'attendanceStartsOn', 'payrollRounding']) if (body[k] !== undefined) set[k] = body[k]
+    // How many Payroll admins approve a run is chosen while the company is being set up; afterwards a System admin changes it in Settings > Payroll
+    if (body.payrollApprovals !== undefined) {
+      if (before.onboardedAt) throw new AppError('Change this in Settings > Payroll', 409)
+      set.payrollApprovals = body.payrollApprovals
+    }
     const update: any = { $set: set }
     if (body.primaryCountry) update.$addToSet = { countryCodes: body.primaryCountry }
     if (body.fiscalYearStartMonth) set.fiscalYearStart = new Date(Date.UTC(new Date().getUTCFullYear(), body.fiscalYearStartMonth - 1, 1))

@@ -97,6 +97,13 @@ async function roundingFor(tenantId: string): Promise<'none' | 'whole'> {
   return v
 }
 
+// The company's payroll choices: how big a pay change is flagged (default 10%) and whether one or two Payroll admins approve (default two; a new company may choose one)
+export async function payrollPrefs(tenantId: string): Promise<{ changeLimitPct: number; approvals: 'one' | 'two' }> {
+  const t: any = await Tenant.findById(tenantId).select('payrollChangeLimitPct payrollApprovals').lean()
+  const pct = Number(t?.payrollChangeLimitPct)
+  return { changeLimitPct: pct > 0 && pct <= 100 ? pct : 10, approvals: t?.payrollApprovals === 'one' ? 'one' : 'two' }
+}
+
 const rawFind = (name: string, filter: object) => col(name).find(filter as any).toArray() as Promise<any[]>
 
 // Also used by the F&F settlement (exits module) for the prorated last month
@@ -297,7 +304,7 @@ export const payrollService = {
       totalsOf(cycleId), User.countDocuments({ tenantId, active: true, 'userRoles.roleName': 'payroll_admin' }), signoffThreshold(tenantId),
       col('attendance_adjustments').countDocuments({ tenantId, appliedCycleId: null, date: { $lt: cycle.payPeriodStart } }),
     ])
-    return { ...cycle, payrollAdmins, attendanceAdjustments: adjustments, signoffThreshold: threshold, signoffRequired: threshold != null && totals.net > threshold, totals: { payslips: totals.count, gross: totals.gross, deductions: totals.deductions, net: totals.net } }
+    return { ...cycle, approvalMode: (await payrollPrefs(tenantId)).approvals, payrollAdmins, attendanceAdjustments: adjustments, signoffThreshold: threshold, signoffRequired: threshold != null && totals.net > threshold, totals: { payslips: totals.count, gross: totals.gross, deductions: totals.deductions, net: totals.net } }
   },
 
   async listCyclePayslips(cycleId: string, tenantId: string) {
@@ -343,7 +350,7 @@ export const payrollService = {
       const exits = await rawFind('employee_exits', { tenantId, status: { $ne: 'cancelled' }, lastWorkingDate: { $lte: cycle.payPeriodEnd } })
       const exitByEmployee = new Map(exits.map((x) => [x.employeeId, dstr(x.lastWorkingDate)]))
 
-      const one = async (emp: any) => {
+      const oneInner = async (emp: any) => {
         const name = `${emp.firstName} ${emp.lastName}`
         const exitDay = exitByEmployee.get(emp.id)
         if (exitDay) { skipped.push({ employeeId: emp.id, employeeCode: emp.employeeCode, name, reason: `Exiting on ${exitDay}: paid through the full & final settlement` }); return }
@@ -357,12 +364,18 @@ export const payrollService = {
           if (out.warnings.length) warningsByEmployee[`${emp.employeeCode} ${name}`] = out.warnings
         } catch (err: any) { skipped.push({ employeeId: emp.id, employeeCode: emp.employeeCode, name, reason: err.message }) }
       }
+      // the screen shows a progress bar by reading this while the run works
+      let done = 0
+      const step = Math.max(1, Math.floor(employees.length / 40))
+      await PayrollCycle.updateOne({ _id: cycleId }, { $set: { progress: { done: 0, total: employees.length } }, $unset: { runReport: 1 } })
+      const one = async (emp: any) => { await oneInner(emp); done++; if (done % step === 0) await PayrollCycle.updateOne({ _id: cycleId }, { $set: { progress: { done, total: employees.length } } }) }
       // ponytail: fixed pool of PAYROLL_CONCURRENCY (default 8); a queue job with progress if runs ever exceed a few minutes
       const pool = Math.max(1, Number(process.env.PAYROLL_CONCURRENCY) || 8)
       let next = 0
       await Promise.all(Array.from({ length: Math.min(pool, employees.length) }, async () => { while (next < employees.length) await one(employees[next++]) }))
       await reapplyOverrides(cycleId) // tax overrides already signed off survive a re-run
-      await PayrollCycle.updateOne({ _id: cycleId }, { status: 'review' })
+      // who was left out and the warnings stay with the run, so the screen can show them again later (not only right after the run)
+      await PayrollCycle.updateOne({ _id: cycleId }, { $set: { status: 'review', runReport: { at: new Date(), processed, skipped, warnings: warningsByEmployee }, progress: { done: employees.length, total: employees.length } } })
     } catch (err) {
       await PayrollCycle.updateOne({ _id: cycleId }, { status: 'draft' })
       throw err
@@ -375,6 +388,7 @@ export const payrollService = {
   // ─── VARIANCE REPORT ───
   async getVarianceReport(cycleId: string, tenantId: string) {
     const cycle = await getCycleOrThrow(cycleId, tenantId)
+    const limitPct = (await payrollPrefs(tenantId)).changeLimitPct
     const current: any[] = await payslipView(await Payslip.find({ payrollCycleId: cycleId }).lean())
     const prevCycle: any = await PayrollCycle.findOne({ tenantId, payPeriodEnd: { $lt: cycle.payPeriodStart } }).sort({ payPeriodEnd: -1 }).lean()
     const previous: any[] = prevCycle ? await payslipView(await Payslip.find({ payrollCycleId: prevCycle._id }).lean()) : []
@@ -383,7 +397,7 @@ export const payrollService = {
       const flags: string[] = []
       let changePct: number | null = null
       if (!prev) { if (prevCycle) flags.push('new_in_cycle') }
-      else if (prev.netPay !== 0) { changePct = round2(((ps.netPay - prev.netPay) / prev.netPay) * 100); if (Math.abs(changePct) > PAYROLL_CONFIG.VARIANCE_THRESHOLD * 100) flags.push('net_change_over_threshold') }
+      else if (prev.netPay !== 0) { changePct = round2(((ps.netPay - prev.netPay) / prev.netPay) * 100); if (Math.abs(changePct) > limitPct) flags.push('net_change_over_threshold') }
       if (ps.lwpDays > 0) flags.push('lwp_days')
       if (ps.netPay < 0) flags.push('negative_net')
       if (!(ps.grossEarnings > 0)) flags.push('zero_gross')
@@ -396,7 +410,7 @@ export const payrollService = {
     })
     const missing = previous.filter((p) => !current.some((c) => c.employeeId === p.employeeId)).map((p) => ({ employeeId: p.employeeId, employeeCode: p.employee.employeeCode, name: `${p.employee.firstName} ${p.employee.lastName}`, flags: ['missing_from_cycle'] }))
     const unapprovedInputs = await PayrollInput.countDocuments({ payrollCycleId: cycleId, approvedBy: { $in: [null, undefined] } })
-    return { cycleId, unapprovedInputs, previousCycleId: prevCycle?._id ?? null, thresholdPct: PAYROLL_CONFIG.VARIANCE_THRESHOLD * 100, flaggedCount: rows.filter((r) => r.flags.length > 0).length + missing.length, rows, missing }
+    return { cycleId, unapprovedInputs, previousCycleId: prevCycle?._id ?? null, thresholdPct: limitPct, flaggedCount: rows.filter((r) => r.flags.length > 0).length + missing.length, rows, missing }
   },
 
   // ─── APPROVAL FLOW (each step is one filtered update, so two requests cannot both win) ───
@@ -406,9 +420,15 @@ export const payrollService = {
     if (cycle._count.payslips === 0) throw new AppError('No payslips to approve', 400)
     const negative = await Payslip.countDocuments({ payrollCycleId: cycleId, netPay: { $lt: 0 } })
     if (negative) throw new AppError(`${negative} payslip${negative === 1 ? ' has' : 's have'} negative net pay; fix them and re-run before approving`, 400)
-    const r = await PayrollCycle.updateOne({ _id: cycleId, tenantId, status: 'review' }, { status: 'approved', approvedBy: userId, approvedAt: new Date() })
+    const single = (await payrollPrefs(tenantId)).approvals === 'one' // this company chose one Payroll admin: the one approval counts as both
+    const now = new Date()
+    const r = await PayrollCycle.updateOne({ _id: cycleId, tenantId, status: 'review' }, { status: 'approved', approvedBy: userId, approvedAt: now, ...(single && { financeApprovedBy: userId, financeApprovedAt: now, singleApproval: true }) })
     if (!r.modifiedCount) throw new AppError('This run was changed by someone else. Reload it.', 409)
     await Payslip.updateMany({ payrollCycleId: cycleId }, { status: 'approved' })
+    if (single && (await needsSignoff(cycleId, tenantId))) {
+      const admins = (await userIdsWithRole(tenantId, 'system_admin')).filter((x) => x !== userId)
+      await notifyUsers(tenantId, admins, { type: 'payroll.signoff', title: 'A payroll needs your sign-off', body: `${dstr(cycle.payPeriodStart).slice(0, 7)} is above the sign-off amount`, link: '/approvals?tab=signoff', entityType: 'payroll_cycle', entityId: cycleId })
+    }
     await audit({ tenantId, userId, action: 'PAYROLL_CYCLE_APPROVED', entityType: 'payroll_cycle', entityId: cycleId })
     return getCycleOrThrow(cycleId, tenantId)
   },
@@ -456,7 +476,7 @@ export const payrollService = {
   async reopen(cycleId: string, tenantId: string, userId: string) {
     const cycle = await getCycleOrThrow(cycleId, tenantId)
     if (cycle.status !== 'approved') throw new AppError('Only approved (not yet disbursed) cycles can be reopened', 400)
-    const r = await PayrollCycle.updateOne({ _id: cycleId, tenantId, status: 'approved' }, { $set: { status: 'review' }, $unset: { approvedBy: 1, approvedAt: 1, financeApprovedBy: 1, financeApprovedAt: 1, signoffBy: 1, signoffAt: 1 } })
+    const r = await PayrollCycle.updateOne({ _id: cycleId, tenantId, status: 'approved' }, { $set: { status: 'review' }, $unset: { approvedBy: 1, approvedAt: 1, financeApprovedBy: 1, financeApprovedAt: 1, signoffBy: 1, signoffAt: 1, singleApproval: 1 } })
     if (!r.modifiedCount) throw new AppError('This run was changed by someone else. Reload it.', 409)
     await Payslip.updateMany({ payrollCycleId: cycleId }, { status: 'draft' })
     await audit({ tenantId, userId, action: 'PAYROLL_CYCLE_REOPENED', entityType: 'payroll_cycle', entityId: cycleId, oldValue: { approvedBy: cycle.approvedBy, financeApprovedBy: cycle.financeApprovedBy } })
@@ -507,14 +527,15 @@ export const payrollService = {
     await getCycleOrThrow(cycleId, tenantId)
     const rows: any[] = await PayrollInput.find({ payrollCycleId: cycleId }).sort({ createdAt: 1 }).lean()
     const types = new Map<string, any>(((await PayrollInputType.find({ _id: { $in: rows.map((r) => r.inputTypeId) } }).lean()) as any[]).map((t) => [t._id, t]))
-    return rows.map((r) => ({ ...ser(r), inputType: ser(types.get(r.inputTypeId)) }))
+    const emps = new Map<string, any>(((await Employee.find({ _id: { $in: rows.map((r) => r.employeeId) } }).select('firstName lastName employeeCode').lean()) as any[]).map((e) => [e._id, e]))
+    return rows.map((r) => ({ ...ser(r), inputType: ser(types.get(r.inputTypeId)), employee: emps.get(r.employeeId) ? { name: `${emps.get(r.employeeId).firstName} ${emps.get(r.employeeId).lastName}`, code: emps.get(r.employeeId).employeeCode } : null }))
   },
 
   async approveInput(inputId: string, tenantId: string, userId: string) {
     const input: any = await PayrollInput.findOne({ _id: inputId, tenantId }).lean()
     if (!input) throw new AppError('Payroll input not found', 404)
     if (input.approvedBy) throw new AppError('Input is already approved', 400)
-    if (input.addedBy === userId) throw new AppError('A payroll input must be approved by a different user than the one who added it', 403)
+    if (input.addedBy === userId && (await payrollPrefs(tenantId)).approvals !== 'one') throw new AppError('A payroll input must be approved by a different user than the one who added it', 403)
     const approved: any = await PayrollInput.findOneAndUpdate({ _id: inputId, tenantId, approvedBy: { $in: [null, undefined] } }, { approvedBy: userId, approvedAt: new Date() }, { returnDocument: 'after' }).lean()
     if (!approved) throw new AppError('Input is already approved', 400)
     await audit({ tenantId, userId, action: 'PAYROLL_INPUT_APPROVED', entityType: 'payroll_input', entityId: inputId })

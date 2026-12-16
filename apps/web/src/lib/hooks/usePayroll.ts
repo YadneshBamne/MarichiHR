@@ -1,13 +1,13 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../api'
 
-const KEYS = ['payroll-cycles', 'payroll-cycle', 'payroll-payslips', 'payroll-variance', 'payroll-inputs', 'my-payslips', 'payslip']
+const KEYS = ['payroll-cycles', 'payroll-cycle', 'payroll-payslips', 'payroll-variance', 'payroll-inputs', 'my-payslips', 'payslip', 'payroll-precheck', 'payroll-review', 'payroll-people']
 
 export function useCycles(enabled = true) {
   return useQuery({ queryKey: ['payroll-cycles'], enabled, queryFn: async () => (await api.get('/payroll/cycles')).data.data })
 }
-export function useCycle(id: string) {
-  return useQuery({ queryKey: ['payroll-cycle', id], enabled: !!id, queryFn: async () => (await api.get(`/payroll/cycles/${id}`)).data.data })
+export function useCycle(id: string, poll = false) {
+  return useQuery({ queryKey: ['payroll-cycle', id], enabled: !!id, refetchInterval: poll ? 1000 : false, queryFn: async () => (await api.get(`/payroll/cycles/${id}`)).data.data })
 }
 export function useCyclePayslips(id: string) {
   return useQuery({ queryKey: ['payroll-payslips', id], enabled: !!id, queryFn: async () => (await api.get(`/payroll/cycles/${id}/payslips`)).data.data })
@@ -108,4 +108,18 @@ export async function downloadCsv(path: string, params?: Record<string, string |
     }
     throw err
   }
+}
+
+// ─── The run screen ───
+export function usePayrollSettings() {
+  return useQuery({ queryKey: ['payroll-settings'], queryFn: async () => (await api.get('/payroll/settings')).data.data as { changeLimitPct: number; approvals: 'one' | 'two'; canChangeApprovals: boolean; payrollAdmins: number } })
+}
+export function usePrecheck(id: string, enabled: boolean) {
+  return useQuery({ queryKey: ['payroll-precheck', id], enabled: !!id && enabled, queryFn: async () => (await api.get(`/payroll/cycles/${id}/precheck`)).data.data as { items: any[]; ready: boolean } })
+}
+export function useReview(id: string, enabled: boolean) {
+  return useQuery({ queryKey: ['payroll-review', id], enabled: !!id && enabled, queryFn: async () => (await api.get(`/payroll/cycles/${id}/review`)).data.data as any })
+}
+export function usePeople(id: string, p: { page: number; search: string; filter: string; orgUnitId: string }) {
+  return useQuery({ queryKey: ['payroll-people', id, p], enabled: !!id, placeholderData: (prev) => prev, queryFn: async () => (await api.get(`/payroll/cycles/${id}/people`, { params: { page: p.page, ...(p.search && { search: p.search }), filter: p.filter, ...(p.orgUnitId && { orgUnitId: p.orgUnitId }) } })).data.data as { items: any[]; total: number; page: number; pages: number; departments: { id: string; name: string }[] } })
 }

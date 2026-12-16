@@ -1,104 +1,86 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useCycleInputs, useInputTypes, useAddInput, useApproveInput } from '../../lib/hooks/usePayroll'
 import { useEmployees } from '../../lib/hooks/useEmployees'
 import { useAuth } from '../../contexts/AuthContext'
-import Badge from '../../components/ui/Badge'
-import { FormField, inputStyle, selectStyle } from '../../components/ui/FormField'
 import { money } from '../../lib/format'
 
-export default function InputsPanel({ cycleId, editable, currency }: { cycleId: string; editable: boolean; currency: string }) {
+// Extra items for one run: a bonus, an allowance, a deduction. Each is added by one Payroll admin and approved by another (when the company
+// uses two approvers), and only approved items are in the pay when you calculate.
+export default function InputsPanel({ cycleId, editable, currency, approvalMode }: { cycleId: string; editable: boolean; currency: string; approvalMode?: string }) {
   const { user, hasRole } = useAuth()
   const canAdd = hasRole('payroll_admin')
   const { data: inputs = [] } = useCycleInputs(cycleId)
   const { data: types = [] } = useInputTypes()
-  const { data: empData } = useEmployees({ limit: 100 })
   const add = useAddInput(cycleId)
   const approve = useApproveInput(cycleId)
-  const [form, setForm] = useState({ employeeId: '', inputTypeId: '', amount: '', description: '' })
+  const [who, setWho] = useState<{ id: string; name: string } | null>(null)
+  const [search, setSearch] = useState('')
+  const [q, setQ] = useState('')
+  const [form, setForm] = useState({ inputTypeId: '', amount: '', description: '' })
   const [error, setError] = useState('')
-
-  const employees = empData?.data || []
-  const nameOf = (id: string) => {
-    const e = employees.find((x: any) => x.id === id)
-    return e ? `${e.firstName} ${e.lastName}` : id.slice(0, 8)
-  }
+  useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 250); return () => clearTimeout(t) }, [search])
+  // anyone in the company can be picked: the list is searched on the server as you type
+  const found = useEmployees({ search: q, limit: 8, status: 'active' }, !!q && !who)
+  const matches: any[] = q && !who ? found.data?.data ?? [] : []
+  const pending = inputs.filter((i: any) => !i.approvedBy)
+  const selfOk = approvalMode === 'one'
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    try {
-      await add.mutateAsync({ employeeId: form.employeeId, inputTypeId: form.inputTypeId, amount: parseFloat(form.amount), description: form.description || undefined })
-      setForm({ employeeId: '', inputTypeId: '', amount: '', description: '' })
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Failed to add input')
-    }
+    e.preventDefault(); setError('')
+    if (!who) return setError('Pick a person first')
+    try { await add.mutateAsync({ employeeId: who.id, inputTypeId: form.inputTypeId, amount: parseFloat(form.amount), description: form.description || undefined }); setForm({ inputTypeId: '', amount: '', description: '' }); setWho(null); setSearch(''); setQ('') } catch (err: any) { setError(err?.response?.data?.message || 'Could not add the item') }
   }
-
-  const doApprove = async (id: string) => {
-    setError('')
-    try { await approve.mutateAsync(id) } catch (err: any) { setError(err?.response?.data?.message || 'Approval failed') }
-  }
+  const doApprove = async (id: string) => { setError(''); try { await approve.mutateAsync(id) } catch (err: any) { setError(err?.response?.data?.message || 'Could not approve it') } }
+  const kind = (t: any) => (t?.category === 'deductions' ? 'Takes from pay' : 'Adds to pay')
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ display: 'grid', gap: 14 }}>
+      {pending.length > 0 && <div className="pill warn" style={{ whiteSpace: 'normal', textTransform: 'none', display: 'block', padding: '10px 14px' }}><strong>{pending.length} item{pending.length === 1 ? ' is' : 's are'} waiting for approval and not in the pay yet.</strong> {selfOk ? 'Approve them, then calculate pay again.' : 'A different Payroll admin must approve them, then calculate pay again.'}</div>}
       {editable && canAdd && (
-        <form onSubmit={submit} style={{ backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', padding: 16, display: 'grid', gridTemplateColumns: '1.2fr 1.2fr 0.8fr 1.5fr auto', gap: 10, alignItems: 'end' }}>
-          <FormField label="Employee" required>
-            <select style={selectStyle} value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} required>
-              <option value="">Select...</option>
-              {employees.map((e: any) => <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>)}
-            </select>
-          </FormField>
-          <FormField label="Type" required>
-            <select style={selectStyle} value={form.inputTypeId} onChange={(e) => setForm({ ...form, inputTypeId: e.target.value })} required>
-              <option value="">Select...</option>
-              {types.map((t: any) => <option key={t.id} value={t.id}>{t.name} ({t.category})</option>)}
-            </select>
-          </FormField>
-          <FormField label="Amount" required><input style={inputStyle} type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required /></FormField>
-          <FormField label="Description"><input style={inputStyle} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></FormField>
-          <button type="submit" disabled={add.isPending} style={{ padding: '9px 16px', backgroundColor: 'var(--brand)', color: 'var(--night-ink)', border: 'none', borderRadius: 12, fontSize: 13, cursor: 'pointer' }}>Add</button>
+        <form onSubmit={submit} className="card" style={{ padding: 18, display: 'grid', gap: 12 }}>
+          <h3 style={{ fontSize: 16 }}>Add an extra item</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, alignItems: 'end' }}>
+            <div className="field" style={{ position: 'relative' }}>
+              <label htmlFor="ii-who">Person</label>
+              {who ? <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span className="pill honey">{who.name}</span><button type="button" className="link" onClick={() => { setWho(null); setSearch('') }}>Change</button></div>
+                : <input id="ii-who" className="input" autoComplete="off" placeholder="Start typing a name" value={search} onChange={(e) => setSearch(e.target.value)} />}
+              {matches.length > 0 && <ul role="listbox" style={{ position: 'absolute', zIndex: 5, top: '100%', left: 0, right: 0, margin: 0, padding: 4, listStyle: 'none', background: 'var(--card-2)', border: '1px solid var(--line)', borderRadius: 12, boxShadow: 'var(--shadow)' }}>
+                {matches.map((m) => <li key={m.id}><button type="button" className="row-link" style={{ all: 'unset', display: 'block', width: '100%', padding: '8px 10px', cursor: 'pointer', boxSizing: 'border-box' }} onClick={() => setWho({ id: m.id, name: `${m.firstName} ${m.lastName}` })}>{m.firstName} {m.lastName} <span className="dim" style={{ fontSize: 11 }}>{m.employeeCode}</span></button></li>)}
+              </ul>}
+              {q && !who && !found.isFetching && matches.length === 0 && <span className="dim" style={{ fontSize: 12 }}>Nobody found</span>}
+            </div>
+            <div className="field"><label htmlFor="ii-kind">What is it</label>
+              <select id="ii-kind" className="input" value={form.inputTypeId} onChange={(e) => setForm({ ...form, inputTypeId: e.target.value })} required><option value="">Choose…</option>{types.map((t: any) => <option key={t.id} value={t.id}>{t.name} ({kind(t).toLowerCase()})</option>)}</select></div>
+            <div className="field"><label htmlFor="ii-amt">Amount ({currency})</label><input id="ii-amt" className="input" type="number" min="0.01" step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required /></div>
+            <div className="field"><label htmlFor="ii-desc">Note (optional)</label><input id="ii-desc" className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+            <div><button type="submit" className="btn btn-primary" disabled={add.isPending || !who}>Add item</button></div>
+          </div>
         </form>
       )}
-
-      {error && <div style={{ backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderRadius: 12, padding: '10px 12px', fontSize: 13 }}>{error}</div>}
-
-      <div style={{ backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', overflow: 'hidden' }}>
-        {inputs.length === 0 ? (
-          <div style={{ padding: 30, textAlign: 'center', color: 'var(--faint)', fontSize: 13 }}>No manual inputs for this cycle.</div>
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr>{['Employee', 'Type', 'Amount', 'Description', 'Status', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+      {error && <div role="alert" className="pill danger" style={{ whiteSpace: 'normal', textTransform: 'none', display: 'block', padding: '10px 14px' }}>{error}</div>}
+      <section className="card" style={{ padding: '6px 10px', overflowX: 'auto' }}>
+        {inputs.length === 0 ? <p className="dim" style={{ padding: 18, fontSize: 13 }}>No extra items for this run. Bonuses, allowances and deductions you add here are included when you calculate pay.</p> : (
+          <table className="tbl" style={{ minWidth: 640 }}>
+            <thead><tr><th>Person</th><th>What</th><th className="num">Amount</th><th>Note</th><th>Status</th><th /></tr></thead>
             <tbody>
               {inputs.map((i: any) => {
-                const isMaker = i.addedBy === user?.id
+                const mine = i.addedBy === user?.id
+                const blocked = mine && !selfOk
                 return (
-                  <tr key={i.id} style={{ borderBottom: '1px solid var(--well)' }}>
-                    <td style={td}>{nameOf(i.employeeId)}</td>
-                    <td style={td}>{i.inputType?.name}</td>
-                    <td style={td}>{i.inputType?.category === 'deductions' ? '−' : '+'}{money(i.amount, currency)}</td>
-                    <td style={{ ...td, color: 'var(--dim)' }}>{i.description || '—'}</td>
-                    <td style={td}><Badge label={i.approvedBy ? 'approved' : 'pending'} /></td>
-                    <td style={td}>
-                      {!i.approvedBy && editable && canAdd && (
-                        <button
-                          disabled={isMaker || approve.isPending}
-                          title={isMaker ? 'Must be approved by a different user' : ''}
-                          onClick={() => doApprove(i.id)}
-                          style={{ padding: '5px 12px', backgroundColor: 'var(--ok-bg)', color: 'var(--ok)', border: '1px solid var(--ok-line)', borderRadius: 4, fontSize: 12, cursor: isMaker ? 'not-allowed' : 'pointer', opacity: isMaker ? 0.4 : 1 }}
-                        >Approve</button>
-                      )}
-                    </td>
+                  <tr key={i.id}>
+                    <td><strong>{i.employee?.name ?? 'Unknown person'}</strong> <span className="dim" style={{ fontSize: 11 }}>{i.employee?.code}</span></td>
+                    <td>{i.inputType?.name}<div className="dim" style={{ fontSize: 11 }}>{kind(i.inputType)}</div></td>
+                    <td className="num">{i.inputType?.category === 'deductions' ? '−' : '+'}{money(i.amount, currency)}</td>
+                    <td className="dim">{i.description || '—'}</td>
+                    <td><span className={`pill ${i.approvedBy ? 'ok' : 'warn'}`}>{i.approvedBy ? 'Approved' : 'Waiting for approval'}</span></td>
+                    <td style={{ textAlign: 'right' }}>{!i.approvedBy && editable && canAdd && <button className="btn btn-ghost btn-sm" disabled={blocked || approve.isPending} title={blocked ? 'A different Payroll admin must approve this' : ''} onClick={() => doApprove(i.id)}>Approve</button>}</td>
                   </tr>
                 )
               })}
             </tbody>
           </table>
         )}
-      </div>
-      <div style={{ fontSize: 12, color: 'var(--faint)' }}>Unapproved inputs are ignored when payroll runs. Re-run the cycle after approving.</div>
+      </section>
     </div>
   )
 }
-const th: React.CSSProperties = { padding: '10px 16px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: 'var(--faint)', borderBottom: '1px solid var(--line)', backgroundColor: 'var(--solid)' }
-const td: React.CSSProperties = { padding: '12px 16px', fontSize: 13, color: 'var(--ink)' }

@@ -31,6 +31,8 @@ export async function setupStatus(tenantId: string): Promise<{ steps: SetupStep[
   const noLogin = active.filter((e) => e.userId && noPwIds.has(e.userId)).length
   const contracted = active.filter((e) => contractedIds.has(e._id)).length
   const team = people > 1
+  const needTwo = tenant?.payrollApprovals !== 'one' // a company that chose one approver needs only one Payroll admin
+  const need = needTwo ? 2 : 1
   const steps: SetupStep[] = [
     { key: 'profile', title: 'Company profile', detail: tenant?.primaryCountry ? 'Country, currency and time zone set' : 'Set your country, currency and time zone', done: !!tenant?.primaryCountry, to: '/settings/company' },
     { key: 'departments', title: 'Departments', detail: units > 1 ? `${units - 1} department${units === 2 ? '' : 's'}` : 'Add your departments (Masters › Departments)', done: units > 1, to: '/settings/masters?tab=departments' },
@@ -42,7 +44,7 @@ export async function setupStatus(tenantId: string): Promise<{ steps: SetupStep[
     { key: 'holidays', title: 'Holiday calendar', detail: calendars ? `${today.getUTCFullYear()} calendar ready` : `Add this year's public holidays`, done: calendars > 0, to: '/holidays' },
     { key: 'structure', title: 'Salary structure', detail: structures ? `${structures} structure${structures === 1 ? '' : 's'}` : 'A Payroll admin starts from the ready-made structure for your country', done: structures > 0, to: '/compensation', app: 'payroll' },
     { key: 'contracts', title: 'Contracts for everyone', detail: contracted === people ? 'Everyone has a running contract' : `${people - contracted} of ${people} without a running contract (payroll skips them)`, done: contracted === people, to: '/compensation?tab=contracts', app: 'payroll' },
-    { key: 'payrollAdmin', title: 'Two Payroll admins', detail: payrollAdmins >= 2 ? `${payrollAdmins} payroll admins` : payrollAdmins ? 'Only one: every payroll needs approvals from two different Payroll admins' : 'Payroll admins run payroll, contracts and salary structures; two are needed to approve a payroll', done: payrollAdmins >= 2, to: '/employees', app: 'payroll' },
+    { key: 'payrollAdmin', title: needTwo ? 'Two Payroll admins' : 'A Payroll admin', detail: payrollAdmins >= need ? `${payrollAdmins} payroll admin${payrollAdmins === 1 ? '' : 's'}` : payrollAdmins ? 'Only one: every payroll needs approvals from two different Payroll admins' : `Payroll admins run payroll, contracts and salary structures${needTwo ? '; two are needed to approve a payroll' : ''}`, done: payrollAdmins >= need, to: '/employees', app: 'payroll' },
     { key: 'policies', title: 'Publish a policy', detail: policies ? `${policies} polic${policies === 1 ? 'y' : 'ies'}` : 'Optional: share your handbook or code of conduct', done: policies > 0, to: '/policies', optional: true },
   ].filter((s) => !s.app || apps.includes(s.app))
   const required = steps.filter((s) => !s.optional)

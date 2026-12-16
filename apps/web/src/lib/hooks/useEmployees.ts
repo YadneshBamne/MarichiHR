@@ -12,9 +12,10 @@ export function useEmployees(params?: {
   sort?: 'name' | 'hireDate' | 'department' | 'code'
   dir?: 'asc' | 'desc'
   subUnits?: '0' | '1'
-}) {
+}, enabled = true) {
   return useQuery({
     queryKey: ['employees', params],
+    enabled,
     queryFn: async () => {
       const res = await api.get('/employees', { params })
       return res.data

@@ -31,6 +31,7 @@ export default function OnboardingPage() {
   const [people, setPeople] = useState<Person[]>([blank()])
   const [added, setAdded] = useState<Added[]>([])
   const [busy, setBusy] = useState(false)
+  const [approvals, setApprovals] = useState<'one' | 'two'>('two') // how many Payroll admins approve a payroll run
   const body = useRef<HTMLDivElement>(null)
   const d = draft ?? (company ? draftFrom(company) : null)
 
@@ -46,7 +47,7 @@ export default function OnboardingPage() {
   const saveCompany = async () => {
     if (!d?.name.trim()) return toast('Enter the company name', 'error')
     setBusy(true)
-    try { await update.mutateAsync(draftToBody(d)); go(2) } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
+    try { await update.mutateAsync(draftToBody(d)); if (apps.includes('payroll')) await api.patch('/company', { payrollApprovals: approvals }); go(2) } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
   const addPeople = async () => {
     const rows = people.filter((p) => p.firstName.trim() && p.email.trim())
@@ -112,6 +113,18 @@ export default function OnboardingPage() {
               <div className="card" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <LogoPicker name={d.name} value={d.logoUrl} onChange={(v) => setDraft({ ...d, logoUrl: v })} />
                 <CompanyFields draft={d} set={(p) => setDraft({ ...d, ...p })} />
+                {apps.includes('payroll') && (
+                  <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+                    <legend style={{ fontWeight: 600, marginBottom: 4 }}>Who approves your payroll each month?</legend>
+                    {(['two', 'one'] as const).map((v) => (
+                      <label key={v} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                        <input type="radio" name="approvals" checked={approvals === v} onChange={() => setApprovals(v)} style={{ marginTop: 4 }} />
+                        <span><strong>{v === 'two' ? 'Two different people (recommended)' : 'One person'}</strong><br /><span className="dim" style={{ fontSize: 13 }}>{v === 'two' ? 'One person checks and approves, a different person gives the second approval. The usual rule for payroll.' : 'One Payroll admin can approve and finalise a run alone. Everything is still recorded.'}</span></span>
+                      </label>
+                    ))}
+                    <span className="dim" style={{ fontSize: 12 }}>You can change this later in Settings › Payroll.</span>
+                  </fieldset>
+                )}
               </div>
               <Footer back={() => go(0)} next={<button className="btn btn-primary" disabled={busy || !d.name.trim()} onClick={saveCompany}>{busy ? 'Saving…' : <>Continue <Icon name="arrowRight" size={15} /></>}</button>} />
             </>

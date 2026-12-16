@@ -1,244 +1,239 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { Link, useParams, useNavigate } from 'react-router-dom'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../../lib/api'
-import { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { useCycle, useCyclePayslips, useCycleAction, downloadCsv } from '../../lib/hooks/usePayroll'
+import { useCycle, useCycleAction, usePrecheck, useReview } from '../../lib/hooks/usePayroll'
 import { useAuth } from '../../contexts/AuthContext'
-import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
-import VariancePanel from './VariancePanel'
+import Icon from '../../components/ui/Icon'
 import BankFileModal from './BankFileModal'
 import AccountingExportModal from './AccountingExportModal'
 import InputsPanel from './InputsPanel'
-import { money, fmtPeriod, fmtDate } from '../../lib/format'
-
+import NeedsLook from './NeedsLook'
+import PeopleTable from './PeopleTable'
+import { fmtPeriod, fmtDate } from '../../lib/format'
+import { statusWord, statusTone, stepsFor, stepIndex, money0 } from '../../lib/payrollWords'
 import { AdjustmentsModal } from '../attendance/AttendanceExtras'
-type Tab = 'payslips' | 'variance' | 'inputs'
 
-const STEPS = ['Draft', 'Attendance locked', 'In review', 'First approval', 'Second approval', 'Disbursed']
-
-function stepIndex(c: any): number {
-  if (c.status === 'disbursed' || c.status === 'locked') return 5
-  if (c.financeApprovedBy) return 4
-  if (c.status === 'approved') return 3
-  if (c.status === 'review' || c.status === 'processing') return 2
-  if (c.attendanceLockedAt) return 1
-  return 0
-}
+type Tab = 'look' | 'everyone' | 'inputs'
+type Confirm = { action: string; title: string; body: string; button: string }
+const errOf = (e: any) => e?.response?.data?.message || 'That did not work. Please try again.'
 
 export default function CycleDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const { user, hasRole } = useAuth()
   const canAct = hasRole('payroll_admin')
-  const currency = user?.tenant?.baseCurrency || 'ZMW'
-
-  const { data: cycle, isLoading } = useCycle(id!)
-  const { data: payslips = [] } = useCyclePayslips(id!)
   const action = useCycleAction(id!)
-  const qc = useQueryClient()
-  const [tab, setTab] = useState<Tab>('payslips')
+  const { data: cycle, isLoading } = useCycle(id!, action.isPending)
+  const hasSlips = (cycle?._count?.payslips ?? 0) > 0
+  const afterRun = !!cycle && !['draft', 'processing'].includes(cycle.status)
+  const review = useReview(id!, afterRun || (cycle?.status === 'draft' && hasSlips))
+  const precheck = usePrecheck(id!, !!cycle && cycle.status === 'draft')
+  const [tab, setTab] = useState<Tab>('everyone')
   const [error, setError] = useState('')
-  const [showAdj, setShowAdj] = useState(false)
-  const [runResult, setRunResult] = useState<any>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [ticked, setTicked] = useState(false)
   const [showBank, setShowBank] = useState(false)
   const [showAcc, setShowAcc] = useState(false)
-  const [glBusy, setGlBusy] = useState(false)
-  const [confirm, setConfirm] = useState<null | { action: string; title: string; body: string }>(null)
+  const [showAdj, setShowAdj] = useState(false)
+  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10))
+  const [payNote, setPayNote] = useState('')
+  const status = cycle?.status
+  useEffect(() => { if (status === 'review') setTab('look') }, [status])
+  useEffect(() => { setTicked(false) }, [status, cycle?.runReport?.at])
+  const markPaid = useMutation({
+    mutationFn: async () => (await api.post(`/payroll/cycles/${id}/mark-paid`, { date: payDate, ...(payNote.trim() && { note: payNote.trim() }) })).data.data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['payroll-cycle', id] }), onError: (e) => setError(errOf(e)),
+  })
 
-  if (isLoading) return <div style={{ color: 'var(--faint)', fontSize: 13 }}>Loading cycle...</div>
-  if (!cycle) return <div style={{ color: 'var(--danger)', fontSize: 13 }}>Cycle not found.</div>
+  if (isLoading) return <div className="skeleton" style={{ height: 240, borderRadius: 22 }} />
+  if (!cycle) return <div className="card" style={{ padding: 24 }}>This payroll run was not found. <Link to="/payroll">Back to payroll</Link></div>
 
+  const cur = user?.tenant?.baseCurrency || 'ZMW'
+  const one = cycle.approvalMode === 'one'
+  const steps = stepsFor(cycle.approvalMode)
   const step = stepIndex(cycle)
-  const isMakerOfApproval = cycle.approvedBy === user?.id
-  const inputsEditable = ['draft', 'review'].includes(cycle.status)
-
+  const isMaker = cycle.approvedBy === user?.id
+  const rv = review.data
+  const needsTick = !!rv && rv.needsLook > 0
   const exec = async (act: string) => {
-    setError('')
-    setConfirm(null)
+    setError(''); setConfirm(null)
     try {
-      const res = await action.mutateAsync(act)
-      if (act === 'run') { setRunResult(res); setTab('payslips') }
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Action failed')
-    }
+      if (act === 'approve' && needsTick && ticked) await api.post(`/payroll/cycles/${id}/acknowledge`, { open: Object.fromEntries(rv.groups.filter((g: any) => g.severity !== 'info').map((g: any) => [g.key, g.count])) }).catch(() => null)
+      await action.mutateAsync(act)
+    } catch (e) { setError(errOf(e)) }
+  }
+  const ask = (act: string, title: string, body: string, button: string) => setConfirm({ action: act, title, body, button })
+  const waitingSignoff = cycle.status === 'approved' && !!cycle.financeApprovedBy && cycle.signoffRequired && !cycle.signoffBy
+  const total = cycle.progress?.total || 0, done = cycle.progress?.done || 0
+  const pct = total ? Math.round((done / total) * 100) : 0
+
+  // ── The one panel that says what to do now ──
+  let panel: React.ReactNode = null
+  const btn = (label: string, onClick: () => void, o: { primary?: boolean; disabled?: boolean; danger?: boolean } = {}) => <button className={`btn ${o.primary ? 'btn-primary' : 'btn-ghost'}`} disabled={action.isPending || o.disabled} onClick={onClick} style={o.danger ? { color: 'var(--danger)' } : undefined}>{label}</button>
+  const head = (n: number, title: string, sub?: React.ReactNode) => <div><div className="dim" style={{ fontSize: 12 }}>Step {n} of {steps.length}</div><h2 style={{ fontSize: 22, marginTop: 2 }}>{title}</h2>{sub && <p className="dim" style={{ margin: '6px 0 0', fontSize: 14, maxWidth: 720 }}>{sub}</p>}</div>
+  if (!canAct) {
+    panel = <div className="card" style={{ padding: 20 }}><strong>{statusWord(cycle)}</strong><div className="dim" style={{ fontSize: 13, marginTop: 4 }}>Only a Payroll admin can move this run forward. You can look at everything on this page.</div></div>
+  } else if (cycle.status === 'draft') {
+    const locked = !!cycle.attendanceLockedAt || cycle.offCycle
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
+        {head(locked ? 2 : 1, locked ? 'Calculate the pay' : 'Get ready', locked ? (cycle.offCycle ? 'An extra payment run pays only the items you add to it. Add them in the "Extra items" tab, then calculate.' : 'Everything below is checked from your records. Fix what you can first, then calculate. Calculating again later is always possible.') : 'Check the list, then lock attendance so nobody changes a day after pay is worked out.')}
+        <div style={{ display: 'grid', gap: 8 }}>
+          {precheck.data?.items.map((it: any) => <Check key={it.key} it={it} />)}
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          {!locked && btn('Lock attendance', () => ask('lock-attendance', 'Lock attendance?', 'Nobody can change attendance for this pay period after this. You can still calculate pay as often as you like.', 'Lock attendance'), { primary: true })}
+          {locked && btn('Calculate pay', () => exec('run'), { primary: true })}
+          {locked && precheck.data && !precheck.data.ready && <span className="dim" style={{ fontSize: 13 }}>Some things above need a look, but you can calculate now and fix them after.</span>}
+        </div>
+      </div>
+    )
+  } else if (cycle.status === 'processing' || (action.isPending && action.variables === 'run')) {
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 12 }}>
+        {head(2, 'Calculating pay…', 'This takes a moment for a big company. You can leave this page open.')}
+        <div className="seg outline" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 34 }}>
+          <span className="seg-fill honey" style={{ width: `${Math.max(pct, 4)}%` }} />
+          <span style={{ position: 'relative' }}>{total ? `${done} of ${total} people` : 'Starting…'}</span>
+        </div>
+      </div>
+    )
+  } else if (cycle.status === 'review') {
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
+        {head(3, 'Check the numbers', rv ? <>
+          <strong>{rv.inRun} of {rv.expected} people</strong> are in this run{rv.leftOut > 0 ? <>, <strong>{rv.leftOut} left out</strong></> : ''}. Net pay is <strong>{money0(rv.net, rv.currency)}</strong>
+          {rv.changePct != null && <> ({rv.changePct > 0 ? '+' : ''}{rv.changePct}% on last month)</>}.{' '}
+          {rv.needsLook > 0 ? <><strong>{rv.needsLook}</strong> {rv.needsLook === 1 ? 'person or item needs' : 'people or items need'} a look.</> : 'Nothing needs a look.'}</> : 'Reading the results…')}
+        {rv?.blockers > 0 && <div className="pill danger" style={{ whiteSpace: 'normal', textTransform: 'none' }}>{rv.blockers} payslip{rv.blockers === 1 ? ' has' : 's have'} pay below zero. Fix {rv.blockers === 1 ? 'it' : 'them'} and calculate again before approving.</div>}
+        {cycle.payrollAdmins < 2 && !one && <div className="pill danger" style={{ whiteSpace: 'normal', textTransform: 'none' }}>This company needs two different Payroll admins to approve every run, and it has {cycle.payrollAdmins}. Give someone else the Payroll admin role (Employees › their profile › Login &amp; access), or ask your System admin to change this in Settings › Payroll.</div>}
+        {needsTick && <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14 }}><input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} style={{ marginTop: 4 }} /><span>I have looked at the people under <strong>Needs a look</strong> and I am happy to go ahead.</span></label>}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {btn(one ? 'Approve payroll' : 'Give first approval', () => ask('approve', one ? 'Approve this payroll?' : 'Give the first approval?', one ? `You are approving the pay of ${rv?.inRun ?? ''} people, ${rv ? money0(rv.net, rv.currency) : ''} in total. After this you can finalise the payroll.` : `You are approving the pay of ${rv?.inRun ?? ''} people, ${rv ? money0(rv.net, rv.currency) : ''} in total. A different Payroll admin then gives the second approval.`, one ? 'Approve' : 'Give first approval'), { primary: true, disabled: !rv || rv.blockers > 0 || (needsTick && !ticked) })}
+          {btn('Calculate again', () => exec('run'))}
+        </div>
+      </div>
+    )
+  } else if (cycle.status === 'approved' && !cycle.financeApprovedBy) {
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
+        {head(step + 1, 'Second approval', isMaker ? 'You gave the first approval. A different Payroll admin must give the second one, so no single person can approve alone.' : 'The first approval is done. Look at the totals once more, then give the second approval.')}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {!isMaker && btn('Give second approval', () => ask('finance-approve', 'Give the second approval?', 'Confirm the totals are right. The next step is to finalise the payroll.', 'Give second approval'), { primary: true })}
+          {btn('Reopen to make changes', () => ask('reopen', 'Reopen to make changes?', 'The approvals are cleared and the run goes back to the check step.', 'Reopen'), { danger: true })}
+        </div>
+      </div>
+    )
+  } else if (cycle.status === 'approved') {
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
+        {head(steps.length, 'Finalise the payroll', waitingSignoff ? `This payroll is above the sign-off amount (${cycle.signoffThreshold?.toLocaleString()}). A System admin must sign it off before you can finalise it.` : 'Finalising locks this run for good and sends payslips to your staff. It does not move any money: you pay people from your bank using the bank file.')}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {btn('Finalise payroll', () => ask('disburse', 'Finalise this payroll?', 'This locks the run for good and sends payslips to your staff. It does not move any money: you pay people from your bank using the bank file. It cannot be undone.', 'Finalise payroll'), { primary: true, disabled: waitingSignoff })}
+          {btn('Reopen to make changes', () => ask('reopen', 'Reopen to make changes?', 'The approvals are cleared and the run goes back to the check step.', 'Reopen'), { danger: true })}
+        </div>
+      </div>
+    )
+  } else {
+    panel = (
+      <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
+        <div><div className="dim" style={{ fontSize: 12 }}>Finalised{cycle.disbursedAt ? ` on ${fmtDate(cycle.disbursedAt)}` : ''}</div><h2 style={{ fontSize: 22, marginTop: 2 }}>Next: pay your people</h2></div>
+        <ol style={{ margin: 0, paddingLeft: 20, display: 'grid', gap: 10 }}>
+          <li><strong>Give the bank your payment file.</strong> <button className="btn btn-primary btn-sm" onClick={() => setShowBank(true)} style={{ marginLeft: 8 }}>Bank file</button></li>
+          <li><strong>Send the figures to your accounts.</strong> <button className="btn btn-ghost btn-sm" onClick={() => setShowAcc(true)} style={{ marginLeft: 8 }}>Accounting export</button></li>
+          <li><strong>Payslips:</strong> {cycle.payslipsReleasedAt ? `your staff can see them (released ${fmtDate(cycle.payslipsReleasedAt)}).` : <>not released yet. <button className="btn btn-ghost btn-sm" onClick={() => ask('release-payslips', 'Release payslips now?', 'Your staff can see their payslips straight away. Held-back payslips stay hidden.', 'Release payslips')} style={{ marginLeft: 8 }}>Release payslips</button></>}</li>
+          <li>
+            <strong>Record that you paid.</strong>{' '}
+            {cycle.paidAt ? <span className="pill ok">Paid on {fmtDate(cycle.paidAt)}</span> : (
+              <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginLeft: 6 }}>
+                <input className="input" type="date" aria-label="Date paid" value={payDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setPayDate(e.target.value)} style={{ width: 160 }} />
+                <input className="input" aria-label="Note" placeholder="Note (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} style={{ width: 200 }} />
+                <button className="btn btn-primary btn-sm" disabled={markPaid.isPending || !payDate} onClick={() => markPaid.mutate()}>I have paid</button>
+              </span>
+            )}
+          </li>
+        </ol>
+      </div>
+    )
   }
 
-  const btn = (label: string, act: string, opts: { primary?: boolean; danger?: boolean; confirm?: { title: string; body: string }; disabled?: boolean; title?: string } = {}) => (
-    <button
-      key={act}
-      disabled={action.isPending || opts.disabled}
-      title={opts.title}
-      onClick={() => (opts.confirm ? setConfirm({ action: act, ...opts.confirm }) : exec(act))}
-      style={{
-        padding: '9px 18px', borderRadius: 12, fontSize: 13, fontWeight: 500, cursor: opts.disabled ? 'not-allowed' : 'pointer',
-        opacity: action.isPending || opts.disabled ? 0.5 : 1,
-        ...(opts.primary ? { backgroundColor: 'var(--brand)', color: 'var(--night-ink)', border: 'none' } : opts.danger ? { backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', border: '1px solid var(--danger-line)' } : { backgroundColor: 'var(--well)', color: 'var(--ink)', border: '1px solid var(--line)' }),
-      }}
-    >{label}</button>
-  )
-
-  const actions: React.ReactNode[] = []
-  if (canAct) {
-    if (cycle.status === 'draft' && !cycle.attendanceLockedAt) actions.push(btn('Lock attendance', 'lock-attendance', { primary: true, confirm: { title: 'Lock attendance?', body: 'All attendance records in this pay period become read-only.' } }))
-    if (cycle.status === 'draft' && cycle.attendanceLockedAt) actions.push(btn('Run payroll', 'run', { primary: true }))
-    if (cycle.status === 'review') {
-      actions.push(btn('Re-run payroll', 'run'))
-      actions.push(btn('First approval', 'approve', { primary: true, confirm: { title: 'Give the first approval?', body: 'You are approving all payslips in this cycle. A different Payroll admin then gives the second approval.' } }))
-    }
-    if (cycle.status === 'approved') {
-      actions.push(btn('Reopen', 'reopen', { danger: true, confirm: { title: 'Reopen cycle?', body: 'This clears all approvals and returns the cycle to review.' } }))
-      if (!cycle.financeApprovedBy) {
-        actions.push(btn('Second approval', 'finance-approve', {
-          primary: true,
-          disabled: isMakerOfApproval,
-          title: isMakerOfApproval ? 'You gave the first approval: the second must come from a different Payroll admin' : '',
-          confirm: { title: 'Give the second approval?', body: 'Confirm the totals are correct. Next step is disbursement.' },
-        }))
-      } else {
-        actions.push(btn('Disburse', 'disburse', { primary: true, disabled: (cycle as any).signoffRequired && !(cycle as any).signoffBy, title: (cycle as any).signoffRequired && !(cycle as any).signoffBy ? 'Waiting for a System admin to sign off (the payroll is above the sign-off amount)' : '', confirm: { title: 'Disburse payroll?', body: 'Payslips are released to employees and the cycle becomes immutable. This cannot be undone.' } }))
-      }
-    }
-  }
-
-  const downloadGl = async () => {
-    setError('')
-    setGlBusy(true)
-    try {
-      await downloadCsv(`/payroll/cycles/${id}/gl-export`)
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'GL export failed')
-    } finally {
-      setGlBusy(false)
-    }
-  }
-
-  if (canAct && ['approved', 'disbursed', 'locked'].includes(cycle.status) && !cycle.payslipsReleasedAt) {
-    actions.push(btn('Release payslips', 'release-payslips', { confirm: { title: 'Release payslips now?', body: 'Employees can see their payslips straight away (held payslips stay hidden). Otherwise they are released when you disburse.' } }))
-  }
-
-  if (canAct && ['approved', 'disbursed', 'locked'].includes(cycle.status)) {
-    const ghost = { padding: '9px 18px', borderRadius: 12, fontSize: 13, fontWeight: 500, cursor: 'pointer', backgroundColor: 'var(--well)', color: 'var(--ink)', border: '1px solid var(--line)' } as const
-    actions.push(<button key="bank-file" onClick={() => setShowBank(true)} style={ghost}>Bank file</button>)
-    actions.push(<button key="gl-export" onClick={downloadGl} disabled={glBusy} style={{ ...ghost, opacity: glBusy ? 0.6 : 1 }}>{glBusy ? 'Preparing...' : 'GL export'}</button>)
-    actions.push(<button key="acc-export" onClick={() => setShowAcc(true)} style={ghost}>Accounting export</button>)
-  }
-
+  const tabs: [Tab, string][] = [...(afterRun && rv ? [['look', `Needs a look${rv.needsLook ? ` (${rv.needsLook})` : ''}`] as [Tab, string]] : []), ['everyone', 'Everyone'], ['inputs', 'Extra items']]
+  const t = cycle.totals ?? {}
   return (
     <div>
-      <button onClick={() => navigate('/payroll')} style={{ background: 'none', border: 'none', color: 'var(--dim)', fontSize: 13, cursor: 'pointer', padding: '0 0 16px' }}>← Payroll</button>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, gap: 16 }}>
+      <button className="btn btn-ghost btn-sm" onClick={() => navigate('/payroll')} style={{ marginBottom: 14 }}>← Payroll</button>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
         <div>
-          <h2 style={{ fontSize: 'clamp(32px, 4vw, 46px)', fontFamily: 'var(--font-display)', fontWeight: 400, letterSpacing: '-0.02em', margin: 0 }}>{fmtPeriod(cycle.payPeriodStart, cycle.payPeriodEnd)}</h2>
-          <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center' }}>
-            <Badge label={cycle.status} />
-            <span style={{ fontSize: 12, color: 'var(--faint)' }}>{cycle.cycleType}{cycle.disbursedAt ? ` · disbursed ${fmtDate(cycle.disbursedAt)}` : ''}{cycle.payslipsReleasedAt ? ` · payslips released ${fmtDate(cycle.payslipsReleasedAt)}` : ''}</span>
+          <h1 style={{ fontSize: 'clamp(30px, 4vw, 44px)' }}>{cycle.offCycle ? 'Extra payment' : fmtPeriod(cycle.payPeriodStart, cycle.payPeriodEnd)}</h1>
+          <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className={`pill ${statusTone(cycle)}`} style={{ textTransform: "none" }}>{statusWord(cycle)}</span>
+            {cycle.offCycle && <span className="dim" style={{ fontSize: 13 }}>{fmtPeriod(cycle.payPeriodStart, cycle.payPeriodEnd)}{cycle.reason ? ` · ${cycle.reason}` : ''}</span>}
+            {cycle.payslipsReleasedAt && <span className="dim" style={{ fontSize: 13 }}>Payslips released {fmtDate(cycle.payslipsReleasedAt)}</span>}
           </div>
         </div>
-        <div style={{ display: 'grid', gap: 6, justifyItems: 'end' }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{actions}</div>
-          {cycle.status === 'approved' && !cycle.financeApprovedBy && isMakerOfApproval && <span className="pill warn" style={{ whiteSpace: 'normal', textTransform: 'none', textAlign: 'right' }}>Waiting for a second Payroll admin to give the second approval</span>}
-          {(cycle as any).attendanceAdjustments > 0 && cycle.status !== 'disbursed' && <button className="pill warn" style={{ whiteSpace: 'normal', textTransform: 'none', textAlign: 'right', border: 0, cursor: 'pointer' }} onClick={() => setShowAdj(true)}>{(cycle as any).attendanceAdjustments} attendance change{(cycle as any).attendanceAdjustments === 1 ? '' : 's'} after an earlier lock: review</button>}
-          {cycle.status === 'approved' && !!cycle.financeApprovedBy && (cycle as any).signoffRequired && !(cycle as any).signoffBy && <span className="pill warn" style={{ whiteSpace: 'normal', textTransform: 'none', textAlign: 'right' }}>Above the sign-off amount ({(cycle as any).signoffThreshold?.toLocaleString()}): waiting for a System admin's sign-off</span>}
-          {['review', 'approved'].includes(cycle.status) && !cycle.financeApprovedBy && (cycle as any).payrollAdmins < 2 && <span className="pill danger" style={{ whiteSpace: 'normal', textTransform: 'none', textAlign: 'right', maxWidth: 380 }}>Every payroll needs approvals from two different Payroll admins, and this company has only {(cycle as any).payrollAdmins}. Give a second person the Payroll admin role in their Login &amp; access tab.</span>}
-        </div>
+        {cycle.attendanceAdjustments > 0 && cycle.status !== 'disbursed' && <button className="pill warn" style={{ border: 0, cursor: 'pointer', textTransform: 'none' }} onClick={() => setShowAdj(true)}>{cycle.attendanceAdjustments} attendance change{cycle.attendanceAdjustments === 1 ? '' : 's'} after the lock: review</button>}
       </div>
-
       {showAdj && <AdjustmentsModal onClose={() => setShowAdj(false)} />}
-      {/* Stepper */}
-      <div style={{ display: 'flex', backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', padding: '14px 18px', marginBottom: 16, gap: 8 }}>
-        {STEPS.map((s, i) => (
-          <div key={s} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ width: 22, height: 22, borderRadius: '50%', fontSize: 11, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: i <= step ? 'var(--brand)' : 'var(--well)', color: i <= step ? 'var(--card-2)' : 'var(--faint)', flexShrink: 0 }}>{i <= step ? '✓' : i + 1}</div>
-            <span style={{ fontSize: 12, color: i <= step ? 'var(--ink)' : 'var(--faint)', fontWeight: i === step ? 500 : 400 }}>{s}</span>
-          </div>
+
+      <ol aria-label="Steps" style={{ listStyle: 'none', display: 'grid', gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))`, gap: 6, margin: '0 0 16px', padding: 0 }}>
+        {steps.map((s, i) => (
+          <li key={s} aria-current={i === step ? 'step' : undefined}>
+            <div className={`seg ${i < step ? 'night' : i === step ? 'honey' : 'outline'}`} style={{ height: 8, padding: 0 }} />
+            <div className={i <= step ? '' : 'muted'} style={{ fontSize: 12, marginTop: 6, fontWeight: i === step ? 600 : 400 }}>{s}</div>
+          </li>
         ))}
-      </div>
+      </ol>
 
-      {error && <div style={{ backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderRadius: 12, padding: '10px 12px', fontSize: 13, marginBottom: 12, border: '1px solid var(--danger-line)' }}>{error}</div>}
+      {error && <div role="alert" className="pill danger" style={{ whiteSpace: 'normal', textTransform: 'none', display: 'block', margin: '0 0 14px', padding: '10px 14px' }}>{error}</div>}
+      {panel}
 
-      {/* Totals */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 16 }}>
-        {[
-          { label: 'Payslips', value: String(cycle.totals?.payslips ?? 0) },
-          { label: 'Gross', value: money(cycle.totals?.gross, currency) },
-          { label: 'Deductions', value: money(cycle.totals?.deductions, currency) },
-          { label: 'Net pay', value: money(cycle.totals?.net, currency) },
-        ].map((c) => (
-          <div key={c.label} style={{ backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', padding: 16 }}>
-            <div style={{ fontSize: 11, color: 'var(--faint)', marginBottom: 6 }}>{c.label}</div>
-            <div style={{ fontSize: 20, fontWeight: 500 }}>{c.value}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Last run result */}
-      {runResult && (
-        <div style={{ backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', padding: 16, marginBottom: 16 }}>
-          <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>Last run: {runResult.processed} processed, {runResult.skipped.length} skipped</div>
-          {runResult.skipped.length > 0 && (
-            <div style={{ marginBottom: 8 }}>
-              {runResult.skipped.map((s: any) => <div key={s.employeeId} style={{ fontSize: 12, color: 'var(--danger)' }}>⚠ {s.employeeCode} {s.name} — {s.reason}</div>)}
-            </div>
-          )}
-          {Object.entries(runResult.warnings || {}).map(([who, list]: any) => (
-            <div key={who} style={{ fontSize: 12, color: 'var(--warn)', marginBottom: 4 }}><strong>{who}</strong>: {list.join(' · ')}</div>
+      {hasSlips && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, margin: '16px 0' }}>
+          {[['People in this run', String(t.payslips ?? 0)], ['Gross pay', money0(t.gross, cur)], ['Deductions', money0(t.deductions, cur)], ['Net pay (to pay out)', money0(t.net, cur)]].map(([l, v]) => (
+            <div key={l} className="card" style={{ padding: 16 }}><div className="dim" style={{ fontSize: 12 }}>{l}</div><div style={{ fontSize: 22, fontWeight: 600, marginTop: 4 }}>{v}</div></div>
           ))}
-          <div style={{ fontSize: 11, color: 'var(--faint)', marginTop: 6 }}>Run warnings are only shown here, right after a run. Re-run to see them again.</div>
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="chips" style={{ marginBottom: 16 }}>
-        {([['payslips', 'Payslips'], ['variance', 'Variance report'], ['inputs', 'Manual inputs']] as [Tab, string][]).map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)} className={`chip${tab === k ? ' is-on' : ''}`}>{label}</button>
-        ))}
+      <div className="chips" style={{ margin: '16px 0 14px' }}>
+        {tabs.map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={`chip${tab === k ? ' is-on' : ''}`}>{label}</button>)}
       </div>
-
-      {tab === 'payslips' && (
-        <div style={{ backgroundColor: 'var(--card)', backdropFilter: 'blur(18px)', border: '1px solid var(--hair)', boxShadow: 'var(--shadow)', borderRadius: 'var(--r-card)', overflow: 'hidden' }}>
-          {payslips.length === 0 ? (
-            <div style={{ padding: 30, textAlign: 'center', color: 'var(--faint)', fontSize: 13 }}>No payslips yet. {cycle.offCycle ? 'Add inputs, then run payroll.' : cycle.attendanceLockedAt ? 'Run payroll to calculate them.' : 'Lock attendance, then run payroll.'}</div>
-          ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead><tr>{['Employee', 'Paid / working days', 'LWP', 'Gross', 'Deductions', 'Net pay', 'Status', ''].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
-              <tbody>
-                {payslips.map((p: any) => (
-                  <tr key={p.id} onClick={() => navigate(`/payroll/payslips/${p.id}`)} style={{ borderBottom: '1px solid var(--well)', cursor: 'pointer' }}>
-                    <td style={td}><strong>{p.employee.firstName} {p.employee.lastName}</strong> <span style={{ color: 'var(--faint)', fontSize: 11 }}>{p.employee.employeeCode}</span></td>
-                    <td style={td}>{p.paidDays} / {p.workingDays}</td>
-                    <td style={td}>{p.lwpDays}</td>
-                    <td style={td}>{money(p.grossEarnings, p.currency)}</td>
-                    <td style={td}>{money(p.totalDeductions, p.currency)}</td>
-                    <td style={{ ...td, fontWeight: 500 }}>{money(p.netPay, p.currency)}</td>
-                    <td style={td}><Badge label={p.status} />{p.withheld && <span className="pill warn" style={{ marginLeft: 4 }} title={p.withheldReason ?? ''}>held</span>}</td>
-                    <td style={{ ...td, fontSize: 12, whiteSpace: 'nowrap' }}>
-                      {canAct && <button className="btn btn-ghost btn-sm" onClick={async (e) => { e.stopPropagation(); const reason = p.withheld ? undefined : prompt('Why hold this payslip from the employee?') ?? undefined; if (!p.withheld && !reason) return; try { await api.post(`/payroll/payslips/${p.id}/withhold`, { withheld: !p.withheld, ...(reason && { reason }) }); qc.invalidateQueries({ queryKey: ['payroll-payslips', id] }) } catch (err: any) { setError(err?.response?.data?.message || 'Could not change it') } }}>{p.withheld ? 'Release' : 'Hold'}</button>}
-                      <span style={{ color: 'var(--brand)', marginLeft: 6 }}>View →</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-      {tab === 'variance' && <VariancePanel cycleId={id!} currency={currency} />}
-      {tab === 'inputs' && <InputsPanel cycleId={id!} editable={inputsEditable} currency={currency} />}
+      {tab === 'look' && rv && <NeedsLook review={rv} onTab={setTab} />}
+      {tab === 'everyone' && <PeopleTable cycleId={id!} canAct={canAct && ['draft', 'review', 'approved'].includes(cycle.status)} onError={setError} />}
+      {tab === 'inputs' && <InputsPanel cycleId={id!} editable={['draft', 'review'].includes(cycle.status)} currency={cur} approvalMode={cycle.approvalMode} />}
 
       {showBank && <BankFileModal cycleId={id!} open={showBank} onClose={() => setShowBank(false)} />}
       {showAcc && <AccountingExportModal cycleId={id!} open={showAcc} onClose={() => setShowAcc(false)} />}
-
-      <Modal open={!!confirm} onClose={() => setConfirm(null)} title={confirm?.title || ''} width={420}>
-        <p style={{ fontSize: 13, color: 'var(--dim)', marginTop: 0 }}>{confirm?.body}</p>
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-          <button onClick={() => setConfirm(null)} style={{ padding: '9px 18px', backgroundColor: 'var(--well)', border: '1px solid var(--line)', borderRadius: 12, fontSize: 13, cursor: 'pointer' }}>Cancel</button>
-          <button onClick={() => confirm && exec(confirm.action)} style={{ padding: '9px 18px', backgroundColor: 'var(--brand)', color: 'var(--night-ink)', border: 'none', borderRadius: 12, fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>Confirm</button>
+      <Modal open={!!confirm} onClose={() => setConfirm(null)} title={confirm?.title || ''} width={460}>
+        <p className="dim" style={{ fontSize: 14, marginTop: 0 }}>{confirm?.body}</p>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
+          <button className="btn btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => confirm && exec(confirm.action)}>{confirm?.button ?? 'Confirm'}</button>
         </div>
       </Modal>
     </div>
   )
 }
-const th: React.CSSProperties = { padding: '10px 16px', textAlign: 'left', fontSize: 11, fontWeight: 500, color: 'var(--faint)', borderBottom: '1px solid var(--line)', backgroundColor: 'var(--solid)' }
-const td: React.CSSProperties = { padding: '12px 16px', fontSize: 13, color: 'var(--ink)' }
+
+// One line of the "get ready" list: a tick when fine, a mark when it needs a look, with the people behind it
+function Check({ it }: { it: any }) {
+  const [open, setOpen] = useState(false)
+  const bad = it.status === 'check'
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+        <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: '50%', flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, background: bad ? 'var(--warn-bg)' : it.status === 'info' ? 'var(--well)' : 'var(--ok-bg)', color: bad ? 'var(--warn)' : it.status === 'info' ? 'var(--dim)' : 'var(--ok)' }}>{bad ? '!' : it.status === 'info' ? 'i' : <Icon name="check" size={12} stroke={2.4} />}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <strong style={{ fontSize: 14 }}>{it.title}</strong>
+          <div className="dim" style={{ fontSize: 13 }}>{it.summary}</div>
+          {it.people.length > 0 && <button className="link" style={{ fontSize: 12 }} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} {it.count > it.people.length ? `first ${it.people.length} of ${it.count}` : `${it.count}`} {it.count === 1 ? 'person' : 'people'}</button>}
+          {open && <div style={{ fontSize: 13, marginTop: 4 }}>{it.people.map((p: any) => <Link key={p.id} to={`/employees/${p.id}`} style={{ marginRight: 12, display: 'inline-block' }}>{p.name}{p.detail ? ` (${p.detail})` : ''}</Link>)}</div>}
+          {bad && it.fix && <Link to={it.fix.path} className="link" style={{ fontSize: 12, marginLeft: it.people.length ? 10 : 0 }}>{it.fix.label} →</Link>}
+        </div>
+      </div>
+    </div>
+  )
+}
