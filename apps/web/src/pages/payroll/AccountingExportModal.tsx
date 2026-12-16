@@ -21,7 +21,7 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
   const [tab, setTab] = useState<'export' | 'settings'>('export')
   const [format, setFormat] = useState('json')
   const [draft, setDraft] = useState<Settings | null>(null)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; again?: boolean } | null>(null)
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (s) setDraft(s) }, [s])
@@ -36,9 +36,9 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
   const conns = useQuery({ queryKey: ['connections'], enabled: open, retry: false, queryFn: async () => (await api.get('/connections')).data.data as { items: { key: string; name: string; category: string; enabled: boolean }[] } })
   const erp = conns.data?.items.find((i) => i.category === 'accounting' && i.enabled)
   const push = useMutation({
-    mutationFn: async () => (await api.post(`/payroll/cycles/${cycleId}/journal/push`)).data.data,
+    mutationFn: async (again?: boolean) => (await api.post(`/payroll/cycles/${cycleId}/journal/push${again ? '?again=1' : ''}`)).data.data,
     onSuccess: (d) => setMsg({ ok: true, text: d.provider ? `Posted ${d.journalRef} to ${erp?.name ?? 'your accounting system'}${d.reference ? ` (reference ${d.reference})` : ''}` : `Sent ${d.journalRef} (HTTP ${d.status})` }),
-    onError: (e) => err(e, 'The ERP did not accept the journal'),
+    onError: (e: any) => { const m: string = e?.response?.data?.message ?? ''; /ALREADY_POSTED$/.test(m) ? setMsg({ ok: false, text: m.replace(/ ?ALREADY_POSTED$/, ''), again: true }) : err(e, 'The ERP did not accept the journal') },
   })
   const download = async () => {
     setMsg(null); setBusy(true)
@@ -52,7 +52,7 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
         <button className={`chip${tab === 'export' ? ' is-on' : ''}`} onClick={() => setTab('export')}>Export</button>
         <button className={`chip${tab === 'settings' ? ' is-on' : ''}`} onClick={() => setTab('settings')}>Accounts &amp; ERP</button>
       </div>
-      {msg && <div className={`pill ${msg.ok ? 'ok' : 'danger'}`} style={{ marginBottom: 12, display: 'block', whiteSpace: 'normal' }}>{msg.text}</div>}
+      {msg && <div className={`pill ${msg.ok ? 'ok' : 'danger'}`} style={{ marginBottom: 12, display: 'block', whiteSpace: 'normal' }}>{msg.text}{msg.again && <button className="btn btn-ghost btn-sm" style={{ marginLeft: 10 }} disabled={push.isPending} onClick={() => { setMsg(null); push.mutate(true) }}>Post again anyway</button>}</div>}
       {!draft ? <div className="skeleton" style={{ height: 120 }} /> : tab === 'export' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <p style={{ fontSize: 13, color: 'var(--faint)', margin: 0 }}>One balanced journal for this run, posted to your own account codes{draft.splitBy !== 'none' ? `, split by ${draft.splitBy}` : ''}.</p>
@@ -61,7 +61,7 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
           </select>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-primary" onClick={download} disabled={busy}>{busy ? 'Preparing...' : 'Download'}</button>
-            <button className="btn btn-ghost" onClick={() => push.mutate()} disabled={(!draft.webhookUrl && !erp) || push.isPending} title={draft.webhookUrl || erp ? '' : 'Connect your accounting system in Settings › Connections, or set the ERP address under Accounts & ERP'}>{push.isPending ? 'Sending...' : erp ? `Post to ${erp.name}` : 'Send to ERP'}</button>
+            <button className="btn btn-ghost" onClick={() => push.mutate(false)} disabled={(!draft.webhookUrl && !erp) || push.isPending} title={draft.webhookUrl || erp ? '' : 'Connect your accounting system in Settings › Connections, or set the ERP address under Accounts & ERP'}>{push.isPending ? 'Sending...' : erp ? `Post to ${erp.name}` : 'Send to ERP'}</button>
           </div>
         </div>
       ) : (

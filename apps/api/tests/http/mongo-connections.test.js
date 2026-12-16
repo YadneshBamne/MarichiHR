@@ -133,6 +133,9 @@ async function login(owner, id, email, roles) {
     check(sent[0].j.totals.debit === sent[0].j.totals.credit, 'and it balances')
     const savedTok = store.tokensOf(await store.getConn(tenantId, 'xero'))
     check(savedTok.accessToken === 'renewed', 'renewed tokens are kept for next time')
+    let dup = null; try { await push.pushToErp(tenantId, j, null, cid) } catch (e) { dup = e }
+    check(dup && dup.status === 409 && /already posted/.test(dup.message) && sent.length === 1, 'posting the same payroll twice is refused, so it is never booked twice')
+    check((await push.pushToErp(tenantId, j, null, cid, true))?.reference === 'JNL-1' && sent.length === 2, 'unless the person chooses to post it again')
     await store.setEnabled(tenantId, 'xero', false)
     check((await push.pushToErp(tenantId, j, null, cid)) === null, 'with nothing connected the old signed webhook path is used')
     reg.erpOf = orig
@@ -140,7 +143,7 @@ async function login(owner, id, email, roles) {
   } catch (e) { failed++; console.log('✗ crashed:', e.stack || e) }
   finally {
     if (tenantId) {
-      for (const c of ['payslips', 'payroll_cycles', 'employee_contracts', 'salary_structures', 'employees', 'users', 'audit_logs', 'notifications', 'activities', 'activity_types', 'domain_events', 'company_connections', 'statutory_filings', 'employee_identities']) await db.collection(c).deleteMany({ tenantId }).catch(() => {})
+      for (const c of ['payslips', 'payroll_cycles', 'employee_contracts', 'salary_structures', 'employees', 'users', 'audit_logs', 'notifications', 'activities', 'activity_types', 'domain_events', 'company_connections', 'statutory_filings', 'employee_identities', 'journal_pushes']) await db.collection(c).deleteMany({ tenantId }).catch(() => {})
       await db.collection('tenants').deleteOne({ _id: tenantId }).catch(() => {})
     }
     await mongoose.disconnect()

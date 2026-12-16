@@ -130,7 +130,7 @@ payrollRouter.get('/cycles/:id/journal', payrollStaffOnly, validate(z.object({ p
   res.send(out.body)
 }))
 payrollRouter.post('/cycles/:id/journal/push', payrollStaffOnly, validate(z.object({ params: z.object({ id: z.string().uuid() }) })), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await accounting.push(req.user!.tenantId, String(req.params.id), req.user!.userId) })
+  res.json({ success: true, data: await accounting.push(req.user!.tenantId, String(req.params.id), req.user!.userId, req.query.again === '1') })
 }))
 
 // ─── PAYROLL INPUTS ───────────────────────────────────────────
