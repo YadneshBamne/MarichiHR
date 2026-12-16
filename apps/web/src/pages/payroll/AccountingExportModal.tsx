@@ -32,9 +32,12 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
     onSuccess: (d) => { qc.invalidateQueries({ queryKey: ['accounting-settings'] }); setSecret(d.webhookSecret ?? ''); setMsg({ ok: true, text: 'Saved' }) },
     onError: (e) => err(e, 'Could not save'),
   })
+  // a company that connected its own accounting system (Settings > Connections) posts straight into it
+  const conns = useQuery({ queryKey: ['connections'], enabled: open, retry: false, queryFn: async () => (await api.get('/connections')).data.data as { items: { key: string; name: string; category: string; enabled: boolean }[] } })
+  const erp = conns.data?.items.find((i) => i.category === 'accounting' && i.enabled)
   const push = useMutation({
     mutationFn: async () => (await api.post(`/payroll/cycles/${cycleId}/journal/push`)).data.data,
-    onSuccess: (d) => setMsg({ ok: true, text: `Sent ${d.journalRef} (HTTP ${d.status})` }),
+    onSuccess: (d) => setMsg({ ok: true, text: d.provider ? `Posted ${d.journalRef} to ${erp?.name ?? 'your accounting system'}${d.reference ? ` (reference ${d.reference})` : ''}` : `Sent ${d.journalRef} (HTTP ${d.status})` }),
     onError: (e) => err(e, 'The ERP did not accept the journal'),
   })
   const download = async () => {
@@ -58,7 +61,7 @@ export default function AccountingExportModal({ cycleId, open, onClose }: { cycl
           </select>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-primary" onClick={download} disabled={busy}>{busy ? 'Preparing...' : 'Download'}</button>
-            <button className="btn btn-ghost" onClick={() => push.mutate()} disabled={!draft.webhookUrl || push.isPending} title={draft.webhookUrl ? '' : 'Set the ERP address under Accounts & ERP'}>{push.isPending ? 'Sending...' : 'Send to ERP'}</button>
+            <button className="btn btn-ghost" onClick={() => push.mutate()} disabled={(!draft.webhookUrl && !erp) || push.isPending} title={draft.webhookUrl || erp ? '' : 'Connect your accounting system in Settings › Connections, or set the ERP address under Accounts & ERP'}>{push.isPending ? 'Sending...' : erp ? `Post to ${erp.name}` : 'Send to ERP'}</button>
           </div>
         </div>
       ) : (

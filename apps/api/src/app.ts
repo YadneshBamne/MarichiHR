@@ -71,6 +71,8 @@ export function createApp() {
     // The public careers page: no sign-in, only published openings of a company that switched it on
     app.use('/api/v1/public/careers', require('./modules/recruitment/careers.mongo.router').careersPublicRouter)
     app.use('/api/v1/holidays/optional', require('./modules/holidays/optional.mongo.router').optionalHolidaysRouter)
+    app.use('/api/v1/connections', require('./modules/connections/connections.mongo.router').connectionsCallbackRouter)
+    app.use('/api/v1/connections', require('./modules/connections/connections.mongo.router').connectionsRouter)
     app.use('/api/v1/notification-settings', require('./modules/notifications/notification-settings.mongo.router').notificationSettingsRouter)
     app.use('/api/v1/helpdesk',require('./modules/helpdesk/helpdesk.mongo.router').helpdeskRouter)
     app.use('/api/v1/alumni', require('./modules/alumni/alumni.mongo.router').alumniRouter)
@@ -119,6 +121,7 @@ export function createApp() {
   app.use('/api/v1/comp-reviews', authenticate, requireModule('payroll'), compReviewRouter)
   // MongoDB API: the extras (email templates, candidate emails, calendar files, CV upload) sit in front of the main router
   app.use('/api/v1/recruitment', authenticate, requireFeature('recruitment'), ...(process.env.DB_PROVIDER === 'mongo' ? [require('./modules/recruitment/careers.mongo.router').careersAdminRouter, require('./modules/recruitment/recruitment.extras.mongo.router').recruitmentExtrasRouter] : []), recruitmentRouter)
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/tax/statutory', authenticate, requireModule('payroll'), require('./modules/tax/statutory/statutory.mongo.router').statutoryRouter)
   app.use('/api/v1/tax', authenticate, requireModule('payroll'), taxRouter)
   app.use('/api/v1/dashboard', dashboardRouter)
   app.use('/api/v1/notifications', notificationsRouter)

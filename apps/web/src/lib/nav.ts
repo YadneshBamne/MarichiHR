@@ -91,6 +91,7 @@ export const SECTIONS: NavSection[] = [
       { label: 'Company profile', path: '/settings/company', icon: 'briefcase', roles: ROLE.ADMIN, keywords: 'name logo country currency time zone' },
       { label: 'Notifications', path: '/settings/notifications', icon: 'bell', roles: ROLE.ADMIN, keywords: 'email whatsapp push alerts messages quiet hours channels' },
       { label: 'Payroll settings', path: '/settings/payroll', icon: 'wallet', roles: ['payroll_admin', ...ROLE.ADMIN], app: 'payroll', keywords: 'approvals payslip layout template change limit two admins' },
+      { label: 'Connections', path: '/settings/connections', icon: 'sparkle', roles: ['system_admin', 'payroll_admin'], keywords: 'accounting quickbooks xero zoho sage sms africa talking twilio integrations erp' },
       { label: 'Plan', path: '/settings/plan', icon: 'key', roles: ROLE.ADMIN, keywords: 'billing add-ons subscription' },
       { label: 'Apps', path: '/settings/apps', icon: 'grid', roles: ROLE.ADMIN, keywords: 'modules install' },
       { label: 'Masters', path: '/settings/masters', icon: 'layers', roles: ROLE.ADMIN, keywords: 'departments positions designations locations grades categories lists setup master data' },

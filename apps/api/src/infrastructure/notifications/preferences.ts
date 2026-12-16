@@ -11,14 +11,15 @@ export const CATEGORIES = [
 ] as const
 
 export type CategoryKey = (typeof CATEGORIES)[number]['key']
-export type Prefs = Partial<Record<CategoryKey, { email?: boolean; whatsapp?: boolean; push?: boolean }>>
+export type Prefs = Partial<Record<CategoryKey, { email?: boolean; whatsapp?: boolean; push?: boolean; sms?: boolean }>>
 
 export const categoryOf = (type: string): (typeof CATEGORIES)[number] =>
   CATEGORIES.find((c) => c.prefixes.some((p) => type.startsWith(p))) ?? CATEGORIES[CATEGORIES.length - 1]
 
 // Channels default to on: people opt out. Pay and policy stay on for email and phone alerts, but WhatsApp is always the person's own choice.
-export function wants(prefs: unknown, type: string, channel: 'email' | 'whatsapp' | 'push') {
+export function wants(prefs: unknown, type: string, channel: 'email' | 'whatsapp' | 'push' | 'sms') {
   const c = categoryOf(type)
+  if (channel === 'sms') return (prefs as Prefs | null)?.[c.key]?.sms === true // text messages cost money: only the kinds the person ticked
   if (c.mandatory && channel !== 'whatsapp') return true
   return (prefs as Prefs | null)?.[c.key]?.[channel] !== false
 }

@@ -24,6 +24,7 @@ export interface NotifySettings {
   email: { enabled: boolean }
   whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }
   push: { enabled: boolean }
+  sms: { enabled: boolean } // text messages through the company's own SMS provider (Settings > Connections); off until switched on
   quiet: { enabled: boolean; from: string; to: string } // no WhatsApp or phone alerts in these hours: held until they end
 }
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -39,6 +40,7 @@ export function normalize(raw: any): NotifySettings {
       monthlyLimit: Number.isInteger(limit) && limit >= 0 && limit <= 1_000_000 ? limit : 2000,
     },
     push: { enabled: bool(r.push?.enabled, true) },
+    sms: { enabled: bool(r.sms?.enabled, false) },
     quiet: { enabled: bool(r.quiet?.enabled, true), from: HHMM.test(r.quiet?.from) ? r.quiet.from : '21:00', to: HHMM.test(r.quiet?.to) ? r.quiet.to : '07:00' },
   }
 }
@@ -61,15 +63,21 @@ export function nextOpen(now: Date, tz: string, q: NotifySettings['quiet']) {
 }
 
 // ─── The decision for one person and one channel ───
-export type Channel = 'email' | 'whatsapp' | 'push'
+export type Channel = 'email' | 'whatsapp' | 'push' | 'sms'
 export type Decision = { send: true } | { send: false; reason: string; holdUntil?: Date }
-export function decide(o: { channel: Channel; s: NotifySettings | null; type: string; prefs: any; consent: boolean; hasNumber: boolean; now: Date; tz: string }): Decision {
+export function decide(o: { channel: Channel; s: NotifySettings | null; type: string; prefs: any; consent: boolean; hasNumber: boolean; now: Date; tz: string; smsReady?: boolean }): Decision {
   const { channel, s, type, prefs } = o
   const personOff = (): Decision | null => (wants(prefs, type, channel) ? null : { send: false, reason: 'The person turned this off' })
   if (channel === 'whatsapp') {
     if (s && !s.whatsapp.enabled) return { send: false, reason: 'WhatsApp is switched off for the company' }
     if (!o.consent) return { send: false, reason: 'The person has not agreed to WhatsApp messages' }
     if (s && !s.whatsapp.kinds[templateFor(type).name]) return { send: false, reason: 'The company does not send this kind of message on WhatsApp' }
+    const off = personOff(); if (off) return off
+    if (!o.hasNumber) return { send: false, reason: 'No valid mobile number' }
+  } else if (channel === 'sms') {
+    // SMS costs money for every message: the company switches it on, has a provider connected, and the person ticks the kinds they want
+    if (!s?.sms.enabled) return { send: false, reason: 'Text messages are switched off for the company' }
+    if (!o.smsReady) return { send: false, reason: 'No SMS provider is connected' }
     const off = personOff(); if (off) return off
     if (!o.hasNumber) return { send: false, reason: 'No valid mobile number' }
   } else {
@@ -129,6 +137,7 @@ export function platformChannels() {
   const on = (process.env.NOTIFY_CHANNELS || 'email').split(',').map((c) => c.trim())
   const waKey = process.env.WHATSAPP_PROVIDER === 'marichitalks' ? !!process.env.MARICHITALKS_API_KEY : !!(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID)
   return {
+    sms: on.includes('sms'),
     email: on.includes('email'), emailLive: !!process.env.EMAIL_TRANSPORT && process.env.EMAIL_TRANSPORT !== 'log',
     whatsapp: on.includes('whatsapp') && waKey,
     push: !!(process.env.PUSH_ENABLED === 'true' && process.env.VAPID_PUBLIC_KEY),

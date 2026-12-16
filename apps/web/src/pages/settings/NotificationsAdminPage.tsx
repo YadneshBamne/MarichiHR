@@ -4,21 +4,13 @@ import api from '../../lib/api'
 import PageHeader from '../../components/ui/PageHeader'
 import { useToast } from '../../components/ui/Toast'
 import { useReveal } from '../../lib/motion'
+import Switch from '../../components/ui/Switch'
 
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-interface Settings { email: { enabled: boolean }; whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }; push: { enabled: boolean }; quiet: { enabled: boolean; from: string; to: string } }
-interface Data { settings: Settings; platform: { email: boolean; emailLive: boolean; whatsapp: boolean; push: boolean }; kinds: { key: string; label: string; hint: string; utility: boolean }[]; usedThisMonth: number; timezone: string }
-
-function Switch({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-      style={{ width: 46, height: 26, borderRadius: 999, border: 0, padding: 3, cursor: disabled ? 'not-allowed' : 'pointer', background: on ? 'var(--honey)' : 'var(--line)', opacity: disabled ? 0.5 : 1, display: 'flex', justifyContent: on ? 'flex-end' : 'flex-start', transition: 'background .15s' }}>
-      <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--card)', boxShadow: '0 1px 3px rgba(0,0,0,.25)' }} />
-    </button>
-  )
-}
+interface Settings { sms: { enabled: boolean }; email: { enabled: boolean }; whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }; push: { enabled: boolean }; quiet: { enabled: boolean; from: string; to: string } }
+interface Data { settings: Settings; platform: { email: boolean; emailLive: boolean; whatsapp: boolean; push: boolean; sms: boolean; smsConnected: boolean }; kinds: { key: string; label: string; hint: string; utility: boolean }[]; usedThisMonth: number; timezone: string }
 
 // Settings > Notifications: the company decides which ways of reaching people it uses. Everything always shows in the bell inside MarichiHR.
 export default function NotificationsAdminPage() {
@@ -30,14 +22,14 @@ export default function NotificationsAdminPage() {
   useEffect(() => { if (q.data) setS(q.data.settings) }, [q.data])
   const dirty = !!(s && q.data && JSON.stringify(s) !== JSON.stringify(q.data.settings))
   const save = useMutation({ mutationFn: async () => (await api.put('/notification-settings', s)).data.data, onSuccess: () => { toast('Saved'); qc.invalidateQueries({ queryKey: ['notify-admin'] }) }, onError: (e) => toast(errMsg(e), 'error') })
-  const test = useMutation({ mutationFn: async (channel: 'email' | 'whatsapp') => (await api.post('/notification-settings/test', { channel })).data.data as { ok: boolean; message: string }, onSuccess: (r) => toast(r.message, r.ok ? undefined : 'error'), onError: (e) => toast(errMsg(e), 'error') })
+  const test = useMutation({ mutationFn: async (channel: 'email' | 'whatsapp' | 'sms') => (await api.post('/notification-settings/test', { channel })).data.data as { ok: boolean; message: string }, onSuccess: (r) => toast(r.message, r.ok ? undefined : 'error'), onError: (e) => toast(errMsg(e), 'error') })
   if (q.isLoading || !s || !q.data) return <div ref={root}><PageHeader title="Notifications" sub="How your company reaches people." /><div className="skeleton" style={{ height: 260, borderRadius: 22 }} /></div>
   const d = q.data
   const up = (patch: Partial<Settings>) => setS({ ...s, ...patch })
   const limit = s.whatsapp.monthlyLimit
   const pct = limit ? Math.min(100, Math.round((d.usedThisMonth / limit) * 100)) : 0
 
-  const Row = ({ title, body, on, onChange, available, note, testChannel }: { title: string; body: string; on: boolean; onChange: (v: boolean) => void; available: boolean; note?: string; testChannel?: 'email' | 'whatsapp' }) => (
+  const Row = ({ title, body, on, onChange, available, note, testChannel }: { title: string; body: string; on: boolean; onChange: (v: boolean) => void; available: boolean; note?: string; testChannel?: 'email' | 'whatsapp' | 'sms' }) => (
     <div style={{ display: 'flex', gap: 14, alignItems: 'center', padding: '14px 0', borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
       <div style={{ flex: 1, minWidth: 220 }}>
         <div style={{ fontWeight: 600 }}>{title} {!available && <span className="pill mute" style={{ marginLeft: 6 }}>Not available yet</span>}</div>
@@ -61,6 +53,8 @@ export default function NotificationsAdminPage() {
           <Row title="Email" body="A short email with a button that opens the right page." on={s.email.enabled} onChange={(v) => up({ email: { enabled: v } })} available={d.platform.email} testChannel="email"
             note={d.platform.emailLive ? undefined : 'The server is in test mode: emails are not really sent yet.'} />
           <Row title="WhatsApp" body="A short WhatsApp message. Each person must agree first, in their own notification settings." on={s.whatsapp.enabled} onChange={(v) => up({ whatsapp: { ...s.whatsapp, enabled: v } })} available={d.platform.whatsapp} testChannel="whatsapp" />
+          <Row title="Text messages (SMS)" body="A short text message for people without WhatsApp. Each person chooses which kinds they want, because every text costs money." on={s.sms.enabled} onChange={(v) => up({ sms: { enabled: v } })} available={d.platform.sms && d.platform.smsConnected} testChannel="sms"
+            note={!d.platform.sms ? 'Not switched on for this server yet.' : !d.platform.smsConnected ? 'Connect an SMS provider first, in Settings › Connections.' : undefined} />
           <Row title="Phone alerts" body="An alert on a phone or computer where the person turned it on, even when MarichiHR is closed." on={s.push.enabled} onChange={(v) => up({ push: { enabled: v } })} available={d.platform.push} />
         </section>
 

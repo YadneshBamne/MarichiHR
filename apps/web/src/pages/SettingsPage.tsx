@@ -30,6 +30,7 @@ export default function SettingsPage() {
     ...(user?.tenant?.modules?.includes('payroll') ? [{ icon: 'wallet' as IconName, title: 'Compensation', body: 'Salary structures, formula rules and grade bands.', to: '/compensation', roles: ['payroll_admin', 'compliance_officer'] }] : []),
     { icon: 'globe', title: 'Google sign-in', body: 'Let people sign in with their Google Workspace account.', status: providers?.google ? { text: 'Connected', kind: 'ok' } : { text: 'Not configured', kind: 'mute' }, roles: ['system_admin', 'hr_admin'] },
     ...(user?.tenant?.modules?.includes('payroll') ? [{ icon: 'wallet' as IconName, title: 'Payroll settings', body: 'How many people approve a run, when pay changes are flagged, and how payslips look.', to: '/settings/payroll', roles: ['payroll_admin', 'system_admin', 'hr_admin'] }] : []),
+    { icon: 'sparkle' as IconName, title: 'Connections', body: 'Link your accounting system and an SMS provider.', to: '/settings/connections', roles: ['system_admin', 'payroll_admin'] },
     { icon: 'mail', title: 'Notifications', body: 'Choose how your company reaches people: email, WhatsApp and phone alerts.', to: '/settings/notifications', roles: ['system_admin', 'hr_admin'] },
     { icon: 'shield', title: 'Roles & permissions', body: 'Who can see and approve what, and how roles are given.', to: '/settings/roles', roles: ['system_admin', 'hr_admin'] },
   ].filter((t) => !t.roles || t.roles.some((r) => roles.includes(r)))

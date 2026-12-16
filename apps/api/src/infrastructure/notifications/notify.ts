@@ -15,6 +15,7 @@ export interface OutboundMessage {
   text: string
   attachments?: { filename: string; content: Buffer }[] // email only
   type?: string // notification type: picks the WhatsApp template
+  tenantId?: string // which company is sending (SMS uses that company's own provider)
   link?: string | null // page in the app: the WhatsApp button opens it
   button?: string // email only: the button label (default "Open in MarichiHR")
   footer?: string // email only: the small print (default: notification settings)
@@ -142,6 +143,21 @@ export async function sendViaMarichiTalks(msg: OutboundMessage, fetchFn: typeof 
   // never put the request (it holds the key) in an error: only the status and the service's own message
   if (!res.ok || body?.success === false || (typeof body?.statusCode === 'number' && body.statusCode >= 400)) throw new Error(`MarichiTalks responded ${res.status}${body?.message ? `: ${String(body.message).slice(0, 200)}` : ''}`)
 }
+// Text message through the company's own SMS provider (MongoDB API; Settings > Connections). The message is short: the headline and the page address.
+export const smsTransport: Transport = {
+  name: 'sms',
+  async send(msg) {
+    if (process.env.DB_PROVIDER !== 'mongo' || !msg.tenantId) throw new Error('SMS is not available here')
+    if (!msg.to.phone) throw new Error('Recipient has no mobile number')
+    const store = require('../../integrations/connections/store.mongo'), reg = require('../../integrations/connections/registry')
+    const conn = await store.activeSms(msg.tenantId)
+    const provider = conn && reg.smsOf(conn.key)
+    if (!provider) throw new Error('No SMS provider is connected')
+    const base = (process.env.APP_URL || process.env.CLIENT_URL || '').replace(/\/$/, '')
+    const text = `MarichiHR: ${msg.subject}${msg.link && base ? ` ${base}${msg.link.startsWith('/') ? '' : '/'}${msg.link}` : ''}`.slice(0, 300)
+    await provider.send(store.configOf(conn), msg.to.phone, text)
+  },
+}
 export const whatsappTransport: Transport = {
   name: 'whatsapp',
   async send(msg) {
@@ -181,6 +197,7 @@ export function transportsFor(): Record<string, Transport> {
   for (const c of channels) {
     if (c === 'email') out.email = emailTransport()
     if (c === 'whatsapp') out.whatsapp = whatsappTransport
+    if (c === 'sms') out.sms = smsTransport
   }
   return out
 }
@@ -198,6 +215,8 @@ export interface NotifyInput {
   // Built only when an email is actually sent (e.g. a payslip PDF); one recipient per call
   attachments?: () => Promise<{ filename: string; content: Buffer }[]>
 }
+
+const smsReady = async (tenantId: string) => (process.env.DB_PROVIDER === 'mongo' ? require('../../integrations/connections/store.mongo').activeSms(tenantId) : null)
 
 export async function notify(input: NotifyInput) {
   const userIds = [...new Set(input.userIds.filter(Boolean))]
@@ -230,7 +249,7 @@ export async function notify(input: NotifyInput) {
     let attachments: { filename: string; content: Buffer }[] | undefined
     for (const [channel, transport] of Object.entries(transports)) {
       const phone = user.employee?.mobileWork || user.employee?.mobilePersonal
-      const d = decide({ channel: channel as 'email' | 'whatsapp', s: cfg?.s ?? null, type: input.type, prefs: user.notifyPrefs, consent: !!(user.notifyPrefs as any)?.whatsappConsent, hasNumber: validNumber(phone), now, tz: cfg?.tz ?? 'UTC' })
+      const d = decide({ channel: channel as 'email' | 'whatsapp' | 'sms', smsReady: channel === 'sms' ? !!(await smsReady(input.tenantId)) : undefined, s: cfg?.s ?? null, type: input.type, prefs: user.notifyPrefs, consent: !!(user.notifyPrefs as any)?.whatsappConsent, hasNumber: validNumber(phone), now, tz: cfg?.tz ?? 'UTC' })
       if (!d.send) {
         deliveries.push(d.holdUntil ? { channel, transport: transport.name, status: 'held', reason: d.reason, sendAt: d.holdUntil.toISOString() } : { channel, transport: transport.name, status: 'skipped', reason: d.reason })
         continue
@@ -248,6 +267,7 @@ export async function notify(input: NotifyInput) {
         text: input.body,
         type: input.type,
         link: input.link ?? null,
+        tenantId: input.tenantId,
       }
       if (channel === 'email' && input.attachments) {
         try { attachments ??= await input.attachments(); msg.attachments = attachments } catch (err: any) { deliveries.push({ channel, transport: transport.name, status: 'attachment_failed', error: String(err?.message || err) }) }

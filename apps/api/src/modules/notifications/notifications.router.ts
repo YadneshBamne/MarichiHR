@@ -36,21 +36,21 @@ notificationsRouter.get('/preferences', asyncHandler(async (req, res) => {
   // a channel shows here only when the server offers it AND the company has switched it on
   const plat = platformChannels(), cfg = await getSettings(req.user!.tenantId)
   res.json({ success: true, data: {
-    channels: { email: plat.email && (cfg?.s.email.enabled ?? true), whatsapp: plat.whatsapp && (cfg?.s.whatsapp.enabled ?? true), push: !!pushPublicKey() && (cfg?.s.push.enabled ?? true) },
+    channels: { email: plat.email && (cfg?.s.email.enabled ?? true), whatsapp: plat.whatsapp && (cfg?.s.whatsapp.enabled ?? true), push: !!pushPublicKey() && (cfg?.s.push.enabled ?? true), sms: plat.sms && !!cfg?.s.sms.enabled },
     whatsappConsent: !!(prefs as any).whatsappConsent,
     devices: await prisma.pushSubscription.count({ where: { userId: req.user!.userId } }),
-    categories: CATEGORIES.map((c) => ({ key: c.key, label: c.label, hint: c.hint, mandatory: c.mandatory, email: c.mandatory || prefs[c.key]?.email !== false, whatsapp: prefs[c.key]?.whatsapp !== false, push: c.mandatory || prefs[c.key]?.push !== false })),
+    categories: CATEGORIES.map((c) => ({ key: c.key, label: c.label, hint: c.hint, mandatory: c.mandatory, email: c.mandatory || prefs[c.key]?.email !== false, whatsapp: prefs[c.key]?.whatsapp !== false, push: c.mandatory || prefs[c.key]?.push !== false, sms: prefs[c.key]?.sms === true })),
   } })
 }))
 
-const Channel = z.object({ email: z.boolean().optional(), whatsapp: z.boolean().optional(), push: z.boolean().optional() }).strict()
+const Channel = z.object({ email: z.boolean().optional(), whatsapp: z.boolean().optional(), push: z.boolean().optional(), sms: z.boolean().optional() }).strict()
 const PrefsBody = z.object({ prefs: z.object(Object.fromEntries(CATEGORIES.map((c) => [c.key, Channel.optional()]))).strict().optional(), whatsappConsent: z.boolean().optional() }).strict()
 notificationsRouter.put('/preferences', validate(z.object({ body: PrefsBody })), asyncHandler(async (req, res) => {
   const { userId, tenantId } = req.user!
   const u = await prisma.user.findFirst({ where: { id: userId, tenantId }, select: { notifyPrefs: true } })
   if (!u) throw new AppError('User not found', 404)
   const merged: Record<string, unknown> = { ...((u.notifyPrefs ?? {}) as object) }
-  for (const [k, v] of Object.entries((req.body.prefs ?? {}) as Record<string, { email?: boolean; whatsapp?: boolean; push?: boolean } | undefined>)) {
+  for (const [k, v] of Object.entries((req.body.prefs ?? {}) as Record<string, { email?: boolean; whatsapp?: boolean; push?: boolean; sms?: boolean } | undefined>)) {
     if (!v) continue
     // pay and policy email and phone alerts cannot be switched off; WhatsApp is always the person's own choice
     const mandatory = CATEGORIES.find((c) => c.key === k)?.mandatory

@@ -6,7 +6,7 @@ import { validate } from '../../middleware/validate.middleware'
 import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { AppError } from '../../shared/utils/AppError'
 import { Employee, AuditLog } from '../../infrastructure/mongo/mongo'
-import { emailTransport, whatsappTransport } from '../../infrastructure/notifications/notify'
+import { emailTransport, smsTransport, whatsappTransport } from '../../infrastructure/notifications/notify'
 import { WA_KINDS, getSettings, normalize, platformChannels, repairNumber, saveSettings, usageOf, validNumber } from '../../infrastructure/notifications/notify.settings'
 
 // The company's own choices for email, WhatsApp and phone alerts (Settings > Notifications). HR and System admins only. MongoDB API only.
@@ -21,13 +21,15 @@ const Body = z.object({
   email: z.object({ enabled: z.boolean() }).strict(),
   whatsapp: z.object({ enabled: z.boolean(), kinds: z.object(Object.fromEntries(WA_KINDS.map((k) => [k.key, z.boolean()]))).strict(), monthlyLimit: z.number().int().min(0).max(1_000_000) }).strict(),
   push: z.object({ enabled: z.boolean() }).strict(),
+  sms: z.object({ enabled: z.boolean() }).strict(),
   quiet: z.object({ enabled: z.boolean(), from: HHMM, to: HHMM }).strict(),
 }).strict()
 
 notificationSettingsRouter.get('/', asyncHandler(async (req, res) => {
   const { tenantId } = req.user!
   const cfg = await getSettings(tenantId)
-  ok(res, { settings: cfg!.s, platform: platformChannels(), kinds: WA_KINDS, usedThisMonth: await usageOf(tenantId), timezone: cfg!.tz })
+  const smsConnected = !!(await require('../../integrations/connections/store.mongo').activeSms(tenantId))
+  ok(res, { settings: cfg!.s, platform: { ...platformChannels(), smsConnected }, kinds: WA_KINDS, usedThisMonth: await usageOf(tenantId), timezone: cfg!.tz })
 }))
 notificationSettingsRouter.put('/', validate(z.object({ body: Body })), asyncHandler(async (req, res) => {
   const { tenantId, userId } = req.user!
@@ -40,7 +42,7 @@ notificationSettingsRouter.put('/', validate(z.object({ body: Body })), asyncHan
 
 // A test message to the admin's own email address or mobile: shows at once whether the channel works
 const plainError = (e: any) => String(e?.message ?? e).replace(/apiKey=\S+/gi, '').slice(0, 200)
-notificationSettingsRouter.post('/test', validate(z.object({ body: z.object({ channel: z.enum(['email', 'whatsapp']) }).strict() })), asyncHandler(async (req, res) => {
+notificationSettingsRouter.post('/test', validate(z.object({ body: z.object({ channel: z.enum(['email', 'whatsapp', 'sms']) }).strict() })), asyncHandler(async (req, res) => {
   const { tenantId, userId } = req.user!
   const p = platformChannels()
   const u: any = await col('users').findOne({ _id: userId } as any)
@@ -52,6 +54,12 @@ notificationSettingsRouter.post('/test', validate(z.object({ body: z.object({ ch
     try { await emailTransport().send(msg) } catch (err) { return ok(res, { ok: false, message: `The email could not be sent: ${plainError(err)}` }) }
     return ok(res, { ok: true, message: p.emailLive ? `A test email was sent to ${to.email}.` : 'The server is in test mode, so no real email leaves it. Ask whoever looks after the system to switch email on.' })
   }
+  if (req.body.channel === 'sms') {
+    if (!p.sms) return ok(res, { ok: false, message: 'Text messages are not set up on this server yet. Ask whoever looks after the system.' })
+    if (!validNumber(to.phone)) return ok(res, { ok: false, message: 'Your own mobile number is missing or not in the form +260971234567. Add it on your profile first.' })
+    try { await smsTransport.send({ ...msg, tenantId }) } catch (err) { return ok(res, { ok: false, message: `The text message could not be sent: ${plainError(err)}` }) }
+    return ok(res, { ok: true, message: 'A test text message was sent to your mobile.' })
+  }
   if (!p.whatsapp) return ok(res, { ok: false, message: 'WhatsApp is not set up on this server yet. Ask whoever looks after the system.' })
   if (!validNumber(to.phone)) return ok(res, { ok: false, message: 'Your own mobile number is missing or not in the form +260971234567. Add it on your profile first.' })
   try { await whatsappTransport.send(msg) } catch (err) { return ok(res, { ok: false, message: `The WhatsApp message could not be sent: ${plainError(err)}` }) }
@@ -59,7 +67,7 @@ notificationSettingsRouter.post('/test', validate(z.object({ body: z.object({ ch
 }))
 
 // What was sent in the last 30 days: who, which channel, sent or not, and why in plain words
-notificationSettingsRouter.get('/log', validate(z.object({ query: z.object({ channel: z.enum(['email', 'whatsapp', 'push']).optional(), status: z.enum(['sent', 'failed', 'skipped', 'held']).optional() }) })), asyncHandler(async (req, res) => {
+notificationSettingsRouter.get('/log', validate(z.object({ query: z.object({ channel: z.enum(['email', 'whatsapp', 'push', 'sms']).optional(), status: z.enum(['sent', 'failed', 'skipped', 'held']).optional() }) })), asyncHandler(async (req, res) => {
   const { tenantId } = req.user!
   const since = new Date(Date.now() - 30 * 86400000)
   const rows: any[] = await col('notifications').find({ tenantId, createdAt: { $gte: since }, 'deliveries.0': { $exists: true } } as any).sort({ createdAt: -1 }).limit(600).toArray()

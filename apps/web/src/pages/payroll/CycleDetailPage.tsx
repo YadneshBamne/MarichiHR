@@ -10,6 +10,7 @@ import BankFileModal from './BankFileModal'
 import AccountingExportModal from './AccountingExportModal'
 import InputsPanel from './InputsPanel'
 import NeedsLook from './NeedsLook'
+import StatutoryFiles from './StatutoryFiles'
 import PeopleTable from './PeopleTable'
 import { fmtPeriod, fmtDate } from '../../lib/format'
 import { statusWord, statusTone, stepsFor, stepIndex, money0 } from '../../lib/payrollWords'
@@ -145,6 +146,7 @@ export default function CycleDetailPage() {
           <li><strong>Give the bank your payment file.</strong> <button className="btn btn-primary btn-sm" onClick={() => setShowBank(true)} style={{ marginLeft: 8 }}>Bank file</button></li>
           <li><strong>Send the figures to your accounts.</strong> <button className="btn btn-ghost btn-sm" onClick={() => setShowAcc(true)} style={{ marginLeft: 8 }}>Accounting export</button></li>
           <li><strong>Payslips:</strong> {cycle.payslipsReleasedAt ? `your staff can see them (released ${fmtDate(cycle.payslipsReleasedAt)}).` : <>not released yet. <button className="btn btn-ghost btn-sm" onClick={() => ask('release-payslips', 'Release payslips now?', 'Your staff can see their payslips straight away. Held-back payslips stay hidden.', 'Release payslips')} style={{ marginLeft: 8 }}>Release payslips</button></>}</li>
+          <li><strong>File your returns</strong> with the authorities, then record their reference number.<StatutoryFiles cycleId={id!} canAct={canAct} /></li>
           <li>
             <strong>Record that you paid.</strong>{' '}
             {cycle.paidAt ? <span className="pill ok">Paid on {fmtDate(cycle.paidAt)}</span> : (

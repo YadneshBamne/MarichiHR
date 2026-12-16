@@ -34,6 +34,7 @@ export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   baseCurrency: { type: S, default: 'USD' }, fiscalYearStart: { type: D, required: true }, timezone: { type: S, default: 'UTC' },
   logoUrl: S, ssoProvider: S, legalName: S, industry: S, companySize: S, primaryCountry: S,
   notifySettings: Schema.Types.Mixed, notifyUsage: Schema.Types.Mixed, // the company's choices for email, WhatsApp and phone alerts; WhatsApp messages used this month
+  employerNumbers: Schema.Types.Mixed, // the company's registration numbers with ZRA, NAPSA, NHIMA and WCFCB, printed in the statutory files
   payrollChangeLimitPct: N, payrollApprovals: S, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
   payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; empty keeps cents
   attendanceStartsOn: S, // YYYY-MM-DD: the nightly job marks nobody absent before this day

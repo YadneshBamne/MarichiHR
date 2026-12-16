@@ -67,6 +67,7 @@ const SecurityPage = lazy(() => import('./pages/SecurityPage'))
 const HelpdeskPage = lazy(() => import('./pages/workplace/HelpdeskPage'))
 const AlumniPage = lazy(() => import('./pages/workplace/AlumniPage'))
 const PayrollSettingsPage = lazy(() => import('./pages/settings/PayrollSettingsPage'))
+const ConnectionsPage = lazy(() => import('./pages/settings/ConnectionsPage'))
 const NotificationsAdminPage = lazy(() => import('./pages/settings/NotificationsAdminPage'))
 const SsoPage = lazy(() => import('./pages/settings/SsoPage'))
 const AppraisalsPage = lazy(() => import('./pages/performance/AppraisalsPage'))
@@ -176,6 +177,7 @@ export default function App() {
                     <Route path="settings" element={page(guard(<SettingsPage />, { roles: [...ADMINS, 'payroll_admin'] }))} />
                     <Route path="settings/masters" element={page(guard(<MastersPage />, { roles: ADMINS }))} />
                     <Route path="settings/payroll" element={page(guard(<PayrollSettingsPage />, { roles: ['payroll_admin', 'system_admin', 'hr_admin'], app: 'payroll' }))} />
+                    <Route path="settings/connections" element={page(guard(<ConnectionsPage />, { roles: ['system_admin', 'payroll_admin'] }))} />
                     <Route path="settings/notifications" element={page(guard(<NotificationsAdminPage />, { roles: ADMINS }))} />
                     <Route path="settings/company" element={page(guard(<CompanySettingsPage />, { roles: ADMINS }))} />
                     <Route path="settings/roles" element={page(guard(<RolesPage />, { roles: ADMINS }))} />

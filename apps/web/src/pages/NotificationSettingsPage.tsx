@@ -7,11 +7,11 @@ import { useReveal } from '../lib/motion'
 
 // Per-person delivery choices. The bell always keeps every notification; these switch email / WhatsApp / push per
 // category. Pay and policy messages always reach you by email and phone alerts; WhatsApp is always your own choice, and only after you agree.
-type Ch = 'email' | 'whatsapp' | 'push'
-interface Category { key: string; label: string; hint: string; mandatory: boolean; email: boolean; whatsapp: boolean; push: boolean }
+type Ch = 'email' | 'whatsapp' | 'push' | 'sms'
+interface Category { key: string; label: string; hint: string; mandatory: boolean; email: boolean; whatsapp: boolean; push: boolean; sms: boolean }
 interface Prefs { channels: Record<Ch, boolean>; whatsappConsent: boolean; devices: number; categories: Category[] }
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
-const LABEL: Record<Ch, string> = { email: 'Email', whatsapp: 'WhatsApp', push: 'Phone alerts' }
+const LABEL: Record<Ch, string> = { email: 'Email', whatsapp: 'WhatsApp', push: 'Phone alerts', sms: 'Text message' }
 
 // The VAPID key arrives base64url; the browser wants bytes
 const toBytes = (b64: string) => { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64.length % 4)) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)) }
@@ -54,12 +54,12 @@ export default function NotificationSettingsPage() {
   const { data, isLoading } = useQuery({ queryKey: ['notify-prefs'], queryFn: async () => (await api.get('/notifications/preferences')).data.data as Prefs })
   const root = useReveal<HTMLDivElement>(isLoading)
   const save = useMutation({
-    mutationFn: (c: Category) => api.put('/notifications/preferences', { prefs: { [c.key]: { email: c.email, whatsapp: c.whatsapp, push: c.push } } }),
+    mutationFn: (c: Category) => api.put('/notifications/preferences', { prefs: { [c.key]: { email: c.email, whatsapp: c.whatsapp, push: c.push, sms: c.sms } } }),
     onSuccess: () => { toast('Saved'); qc.invalidateQueries({ queryKey: ['notify-prefs'] }) },
     onError: (e) => toast(errMsg(e), 'error'),
   })
   const consent = useMutation({ mutationFn: (v: boolean) => api.put('/notifications/preferences', { whatsappConsent: v }), onSuccess: (_r, v) => { toast(v ? 'WhatsApp messages are on' : 'WhatsApp messages are off'); qc.invalidateQueries({ queryKey: ['notify-prefs'] }) }, onError: (e) => toast(errMsg(e), 'error') })
-  const channels = data ? (['email', 'whatsapp', 'push'] as const).filter((c) => data.channels[c]) : []
+  const channels = data ? (['email', 'whatsapp', 'push', 'sms'] as const).filter((c) => data.channels[c]) : []
   return (
     <div ref={root}>
       <PageHeader title="Notification settings" sub="Every message always appears inside MarichiHR. Choose what else reaches you by email, WhatsApp or phone alerts." />

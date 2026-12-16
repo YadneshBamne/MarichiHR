@@ -144,6 +144,13 @@ export const accounting = {
   // Sends the journal as JSON to the company's ERP endpoint, signed like our webhooks:
   // X-MarichiHR-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>" with the secret>
   async push(tenantId: string, cycleId: string, actorUserId: string | null) {
+    // A company that connected its own accounting system (QuickBooks, Xero, Zoho Books, Sage) posts straight into it (MongoDB API)
+    if (process.env.DB_PROVIDER === 'mongo') {
+      const j0 = await buildJournal(tenantId, cycleId)
+      let via: any = null
+      try { via = await require('../../integrations/connections/erp-push.mongo').pushToErp(tenantId, j0, actorUserId, cycleId) } catch (e: any) { throw new AppError(String(e?.message ?? e), 502) }
+      if (via) return { pushed: true, status: 200, journalRef: j0.journalRef, provider: via.provider, reference: via.reference }
+    }
     const s = await settingsRow(tenantId)
     if (!s.webhookUrl || !s.webhookSecret) throw new AppError('Set the ERP address first (Accounting export settings)', 400)
     await assertPublicUrl(s.webhookUrl)
