@@ -18,6 +18,9 @@ export type DataImportType = keyof typeof DATA_IMPORTS
 type Row = Record<string, string | undefined>
 type Actor = { tenantId: string; userId: string }
 
+// a few at a time: one after another cost a database round trip per step (5,000 contracts took 163 s)
+async function inChunks<T>(items: T[], size: number, fn: (x: T) => Promise<unknown>) { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn)) }
+
 const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 const num = (v: string | undefined) => (v && /^-?\d+(\.\d+)?$/.test(v.replace(/,/g, '')) ? Number(v.replace(/,/g, '')) : null)
@@ -102,13 +105,13 @@ export async function importData(actor: Actor, type: DataImportType, input: { ro
       update: { balanceDays: p.data.balanceDays, usedDays: p.data.usedDays, asOfDate },
     })))
   } else if (type === 'bank_details') {
-    for (const p of parsed) await employeeService.updateBank(p.person!.id, t, actor.userId, p.data) // encrypts and audits each; left unverified
+    await inChunks(parsed, 10, (p) => employeeService.updateBank(p.person!.id, t, actor.userId, p.data)) // encrypts and audits each; left unverified
   } else {
-    for (const p of parsed) {
+    await inChunks(parsed, 10, async (p) => {
       const c = await contractService.create({ employeeId: p.person!.id, ...p.data, revisionReason: 'Imported' }, t, actor.userId)
       // Imported contracts describe pay already agreed: running from a past start date, confirmed (auto-activated) for a future one
       await prisma.employeeContract.update({ where: { id: c.id }, data: { status: p.data.effectiveFrom <= today ? 'running' : 'confirmed', stateChangedAt: new Date(), stateChangedBy: actor.userId } })
-    }
+    })
   }
   result.rows.forEach((r) => { r.status = 'created' })
   result.created = parsed.length

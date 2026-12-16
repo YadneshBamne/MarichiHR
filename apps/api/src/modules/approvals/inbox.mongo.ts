@@ -10,6 +10,7 @@ import { leaveService } from '../leave/leave.service'
 import { balancesService } from '../leave/balances.service'
 import { attendanceService } from '../attendance/attendance.service'
 import { expensesService } from '../expenses/expenses.service'
+import { shortCache } from '../../shared/utils/shortCache'
 import { pendingApprovals } from './approvals.service'
 
 // One inbox for everything that is waiting on this person. The server gathers it in one go (one request instead of one per screen)
@@ -160,5 +161,5 @@ export async function buildInbox(u: AccessUser) {
 
 export const inboxRouter = Router()
 inboxRouter.use(authenticate)
-inboxRouter.get('/', asyncHandler(async (req, res) => { res.json({ success: true, data: await buildInbox(req.user!) }) }))
-inboxRouter.get('/count', asyncHandler(async (req, res) => { res.json({ success: true, data: { total: (await buildInbox(req.user!)).total } }) }))
+inboxRouter.get('/', shortCache(3000), asyncHandler(async (req, res) => { res.json({ success: true, data: await buildInbox(req.user!) }) }))
+inboxRouter.get('/count', shortCache(3000), asyncHandler(async (req, res) => { res.json({ success: true, data: { total: (await buildInbox(req.user!)).total } }) }))

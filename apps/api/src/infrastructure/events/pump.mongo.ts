@@ -32,12 +32,15 @@ export async function pumpOnce(limit = 50): Promise<number> {
   return n
 }
 
+// Delivered events are only a record; keep 30 days so the table (and the pump's lookups) stay small as companies grow
+export async function purgeDeliveredEvents(days = 30) { return (await DomainEvent.deleteMany({ status: 'delivered', createdAt: { $lt: new Date(Date.now() - days * 86_400_000) } })).deletedCount ?? 0 }
+
 let timers: NodeJS.Timeout[] = []
 export function startEventPump() {
   if (timers.length) return
   let busy = false
   const guard = (fn: () => Promise<unknown>) => async () => { if (busy) return; busy = true; try { await fn() } catch (e: any) { console.error('[events] pump:', e?.message) } finally { busy = false } }
-  timers = [setInterval(guard(() => pumpOnce()), 5_000), setInterval(guard(() => retryWebhooks()), 60_000)]
+  timers = [setInterval(guard(() => pumpOnce()), 5_000), setInterval(guard(() => retryWebhooks()), 60_000), setInterval(guard(() => purgeDeliveredEvents()), 3_600_000)]
   timers.forEach((t) => t.unref())
   console.log('✓ Events       : delivering to handlers, automations and webhooks every 5 s')
 }

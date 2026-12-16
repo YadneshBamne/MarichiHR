@@ -11,6 +11,7 @@ import { CATEGORIES } from '../../infrastructure/notifications/preferences'
 import { pushPublicKey, subscribe, unsubscribe } from '../../infrastructure/notifications/push'
 import { prisma as mongoPrisma } from '../../infrastructure/database/prisma.mongo'
 import { prisma } from '../../infrastructure/database/prisma.stub' // a .mongo file needs the stub to get the Prisma-compatible client
+import { shortCache } from '../../shared/utils/shortCache'
 import { Employee, OrgUnit, User, PayrollCycle, PayrollInput, Payslip, Notification } from '../../infrastructure/mongo/mongo'
 import { businessToday, monthRange } from '../../shared/utils/businessDate'
 import { holidayMap, holidaysBetween, holidayTargetOf } from '../../shared/utils/holidays'
@@ -46,7 +47,7 @@ export const dashboardRouter = Router()
 dashboardRouter.use(authenticate)
 
 // Lightweight numbers for the sidebar badges
-dashboardRouter.get('/counts', asyncHandler(async (req, res) => {
+dashboardRouter.get('/counts', shortCache(3000), asyncHandler(async (req, res) => {
   const u = req.user as U
   const [inbox, tasks, announcements, policies] = await Promise.all([
     buildInbox(u as any).then((i) => i.total).catch(() => 0),
@@ -77,7 +78,7 @@ dashboardRouter.put('/layout', validate(z.object({ body: z.object({ slots: Slots
   res.json({ success: true, data: { slots: d?.slots ?? null, hidden: d?.hidden ?? [] } })
 }))
 
-dashboardRouter.get('/', asyncHandler(async (req, res) => {
+dashboardRouter.get('/', shortCache(3000), asyncHandler(async (req, res) => {
   const u = req.user as U
   const sc = scopes(u, !!(await hrScope(u)))
   const apps = await tenantModules(u.tenantId)
@@ -132,7 +133,7 @@ dashboardRouter.get('/', asyncHandler(async (req, res) => {
   const team = sc.team ? (async () => {
     const where = teamWhere(u, sc.hr)
     const [members, recsToday, leaveToday, leaveWeek, inbox, weekHolidayRows, viewer] = await Promise.all([
-      prisma.employee.findMany({ where: { ...where, NOT: { id: u.employeeId ?? '' } }, select: { id: true, firstName: true, lastName: true, user: { select: { avatarUrl: true } }, jobPosition: { select: { title: true } } }, orderBy: { firstName: 'asc' }, take: 500 }),
+      prisma.employee.findMany({ where: { ...where, NOT: { id: u.employeeId ?? '' } }, select: { id: true }, take: 50000 }), // ids only: every person is counted, the names are fetched for the ten shown
       has('attendance') ? prisma.attendanceRecord.findMany({ where: { date: today, employee: where }, select: { employeeId: true, status: true, checkInTime: true } }) : [],
       has('leave') ? prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: today }, endDate: { gte: today }, employee: where }, select: { employeeId: true } }) : [],
       has('leave') ? prisma.leaveRequest.findMany({ where: { status: 'approved', startDate: { lte: weekEnd }, endDate: { gte: weekStart }, employee: where }, select: { id: true, startDate: true, endDate: true, employee: { select: { id: true, firstName: true, lastName: true } }, leaveType: { select: { name: true } } }, orderBy: { startDate: 'asc' }, take: 30 }) : [],
@@ -144,13 +145,17 @@ dashboardRouter.get('/', asyncHandler(async (req, res) => {
     const onLeave = new Set(leaveToday.map((l: any) => l.employeeId))
     const rec = new Map(recsToday.map((r: any) => [r.employeeId, r]))
     const statusOf = (id: string) => (onLeave.has(id) ? 'on_leave' : (rec.get(id) as any)?.checkInTime ? 'in' : (rec.get(id) as any)?.status === 'absent' ? 'absent' : 'not_in')
-    const people = members.map((m: any) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`, title: m.jobPosition?.title ?? null, avatarUrl: m.user?.avatarUrl ?? null, status: statusOf(m.id) }))
+    const ORDER = ['in', 'on_leave', 'not_in', 'absent']
+    const people = members.map((m: any) => ({ id: m.id, status: statusOf(m.id) }))
+    const shownIds = [...people].sort((x: any, y: any) => ORDER.indexOf(x.status) - ORDER.indexOf(y.status)).slice(0, 10)
+    const shown: any[] = shownIds.length ? await prisma.employee.findMany({ where: { id: { in: shownIds.map((p: any) => p.id) } }, select: { id: true, firstName: true, lastName: true, user: { select: { avatarUrl: true } }, jobPosition: { select: { title: true } } } }) : []
+    const shownById = new Map(shown.map((m: any) => [m.id, m]))
     const tally = (s: string) => people.filter((p: any) => p.status === s).length
     return {
       scope: sc.hr ? 'company' : 'reports',
       size: people.length,
       today: has('attendance') ? { in: tally('in'), onLeave: tally('on_leave'), absent: tally('absent'), notIn: tally('not_in') } : null,
-      people: people.sort((a: any, b: any) => ['in', 'on_leave', 'not_in', 'absent'].indexOf(a.status) - ['in', 'on_leave', 'not_in', 'absent'].indexOf(b.status)).slice(0, 10),
+      people: shownIds.map((p: any) => { const m: any = shownById.get(p.id); return { id: p.id, name: m ? `${m.firstName} ${m.lastName}` : '', title: m?.jobPosition?.title ?? null, avatarUrl: m?.user?.avatarUrl ?? null, status: p.status } }),
       week: { start: ymd(weekStart), end: ymd(weekEnd), holidays: weekHolidays, leave: leaveWeek.map((l: any) => ({ id: l.id, name: `${l.employee.firstName} ${l.employee.lastName}`, employeeId: l.employee.id, type: l.leaveType.name, start: ymd(l.startDate), end: ymd(l.endDate) })) },
       approvals: { total: inbox.total, groups: inbox.groups, items: inbox.items.slice(0, 6).map((a: any) => ({ key: a.key, type: a.type, label: a.label, who: a.employee, summary: a.summary, count: a.count, at: a.at, link: a.link })) },
     }
@@ -160,10 +165,7 @@ dashboardRouter.get('/', asyncHandler(async (req, res) => {
     const [headcount, joiners, noLogin, units, heads, exitsOpen]: any[] = await Promise.all([
       Employee.countDocuments({ tenantId: u.tenantId, active: true }),
       Employee.countDocuments({ tenantId: u.tenantId, active: true, hireDate: { $gte: monthStart, $lte: monthEnd } }),
-      (async () => {
-        const noPw: any[] = await User.find({ tenantId: u.tenantId, passwordHash: { $in: [null, undefined] }, googleSub: { $in: [null, undefined] } }).select('_id').lean()
-        return Employee.countDocuments({ tenantId: u.tenantId, active: true, userId: { $in: noPw.map((x) => x._id) } })
-      })(),
+      User.countDocuments({ tenantId: u.tenantId, active: true, passwordHash: { $in: [null, undefined] }, googleSub: { $in: [null, undefined] } }), // people with no way to sign in yet (one count, not a list of ids)
       OrgUnit.find({ tenantId: u.tenantId, active: true }).sort({ name: 1 }).limit(8).select('name').lean(),
       Employee.aggregate([{ $match: { tenantId: u.tenantId, active: true } }, { $group: { _id: '$orgUnitId', n: { $sum: 1 } } }]),
       has('exits') ? prisma.employeeExit.count({ where: { tenantId: u.tenantId, status: { notIn: ['paid', 'cancelled'] } } }) : 0,

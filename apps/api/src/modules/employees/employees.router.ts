@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { shortCache } from '../../shared/utils/shortCache'
 import { Router } from 'express'
 import { authenticate } from '../../middleware/auth.middleware'
 import { requirePermission } from '../../middleware/rbac.middleware'
@@ -79,7 +80,7 @@ const selfOrWrite = (req: any, res: any, next: any) => (req.user?.employeeId && 
 
 // ─── EMPLOYEES ────────────────────────────────────────────────
 // Everyone in the company may see the org chart (public fields only); declared before /:id
-employeeRouter.get('/org-chart', requirePermission('employees:read'), asyncHandler(async (req, res) => {
+employeeRouter.get('/org-chart', requirePermission('employees:read'), shortCache(10000), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await orgChartService.get(req.user!) })
 }))
 // Bulk import (all-or-nothing; dryRun checks the file) and credentials sheets: HR and system admins

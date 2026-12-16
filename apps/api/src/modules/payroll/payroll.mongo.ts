@@ -263,6 +263,9 @@ const payslipView = async (docs: any[]) => {
   return docs.map((p) => ({ ...ser(p), lines: p.lines.map(ser), workedDays: p.workedDays.map(ser), employee: ser(emps.get(p.employeeId)) }))
 }
 
+// Many small writes one after another cost a round trip each; run them a few at a time instead (5,000 payslips took 150 s one by one)
+async function inChunks<T>(items: T[], size: number, fn: (x: T) => Promise<unknown> | null) { for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn)) }
+
 export const payrollService = {
   // ─── CYCLES ───
   async createCycle(tenantId: string, userId: string, dto: CreateCycleDto) {
@@ -466,8 +469,8 @@ export const payrollService = {
     if (!cycle.approvedBy || !cycle.financeApprovedBy) throw new AppError('Both approvals (two different Payroll admins) are required before disbursement', 400)
     if (!cycle.signoffBy && (await needsSignoff(cycleId, tenantId))) throw new AppError('This payroll is above the sign-off amount: a System admin must sign it off first', 400)
 
-    const slips: any[] = await Payslip.find({ payrollCycleId: cycleId }).select('lines').lean()
-    const claimIds = [...new Set(slips.flatMap((s) => s.lines).filter((l: any) => l.sourceRefType === 'reimbursement_claim' && l.sourceRefId).map((l: any) => l.sourceRefId as string))]
+    // only the expense-claim lines matter here: ask the database for them instead of loading every payslip with all its lines
+    const claimIds: string[] = ((await Payslip.aggregate([{ $match: { payrollCycleId: cycleId } }, { $unwind: '$lines' }, { $match: { 'lines.sourceRefType': 'reimbursement_claim', 'lines.sourceRefId': { $ne: null } } }, { $group: { _id: '$lines.sourceRefId' } }])) as any[]).map((x) => x._id)
     if (claimIds.length && (await col('reimbursement_claims').countDocuments({ _id: { $in: claimIds }, $or: [{ status: 'paid' }, { paidInCycleId: { $ne: null } }] } as any)) > 0) throw new AppError('Reimbursement already paid in another cycle — re-run this cycle', 409)
 
     const now = new Date()
@@ -529,8 +532,8 @@ export const payrollService = {
     const emps = new Map<string, any>(((await Employee.find({ _id: { $in: slips.map((s) => s.employeeId) } }).select('userId').lean()) as any[]).map((e) => [e._id, e]))
     await audit({ tenantId, userId, action: 'PAYSLIPS_RELEASED', entityType: 'payroll_cycle', entityId: cycleId, newValue: { count: slips.length } })
     const month = dstr(cycle.payPeriodStart).slice(0, 7)
-    for (const sl of slips) await notifyUsers(tenantId, [emps.get(sl.employeeId).userId], { type: 'payslip.released', title: `Your payslip for ${month} is ready`, body: 'Your payslip is in My payslips.', link: '/payroll', entityType: 'payslip', entityId: sl._id })
-    for (const ps of slips) await event(tenantId, 'payslip.released', { payslipId: ps._id, payrollCycleId: cycleId, employeeId: ps.employeeId, netPay: ps.netPay, currency: ps.currency })
+    await inChunks(slips, 25, (sl) => notifyUsers(tenantId, [emps.get(sl.employeeId).userId], { type: 'payslip.released', title: `Your payslip for ${month} is ready`, body: 'Your payslip is in My payslips.', link: '/payroll', entityType: 'payslip', entityId: sl._id }))
+    await inChunks(slips, 25, (ps) => event(tenantId, 'payslip.released', { payslipId: ps._id, payrollCycleId: cycleId, employeeId: ps.employeeId, netPay: ps.netPay, currency: ps.currency }))
     return { released: slips.length }
   },
 

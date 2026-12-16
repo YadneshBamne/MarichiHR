@@ -212,7 +212,7 @@ export async function importEmployees(actor: Actor, input: { rows: Row[]; dryRun
   const byLevel = new Map<number, typeof parsed>()
   parsed.forEach((p) => byLevel.set(level(p), [...(byLevel.get(level(p)) ?? []), p]))
   for (const lv of [...byLevel.keys()].sort((a, b) => a - b)) {
-    await pool(byLevel.get(lv)!, 4, async (p) => {
+    await pool(byLevel.get(lv)!, 10, async (p) => { // ~20 small database calls per person: more at a time hides the round trip to a remote database
       const managerId = p.managerRef ? existingByRef.get(p.managerRef) ?? inFile.get(p.managerRef)?.employeeId : undefined
       try {
         const { employee } = await employeeService.create(t, {

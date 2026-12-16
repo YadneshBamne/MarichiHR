@@ -330,6 +330,11 @@ function updateOps(m: M, data: any) {
 // ── indexes: created once per collection on first use (unique keys from the schema; NULLs stay distinct like in Postgres)
 const HAND = () => new Set(ALL_MODELS.map((x: any) => x.collection.name))
 const ready = new Map<string, Promise<void>>()
+// Plain (non-unique) lookup indexes for the big collections; the schema's @@index lines are not read by this client
+const EXTRA_INDEXES: Record<string, Record<string, 1 | -1>[]> = {
+  leave_requests: [{ employeeId: 1, status: 1 }, { status: 1, createdAt: -1 }],
+  attendance_records: [{ date: 1, employeeId: 1 }],
+}
 const NON_NULL = ['string', 'date', 'int', 'long', 'double', 'decimal', 'bool']
 function ensure(m: M): Promise<void> {
   let p = ready.get(m.coll)
@@ -341,9 +346,13 @@ function ensure(m: M): Promise<void> {
       for (const u of m.uniques) {
         const spec: any = {}, pf: any = {}
         for (const n of u) { spec[key(n)] = 1; if (n !== 'id') pf[key(n)] = { $type: NON_NULL } }
-        if (have.has(JSON.stringify(spec)) || u.length === 1 && u[0] === 'id') continue
+        if (u.length === 1 && u[0] === 'id') continue
+        if (have.has(JSON.stringify(spec))) { if (Object.keys(pf).length) await c.createIndex(spec, { name: Object.keys(spec).join('_') + '_plain' }).catch(() => undefined); continue }
         await c.createIndex(spec, { unique: true, ...(Object.keys(pf).length ? { partialFilterExpression: pf } : {}) }).catch((e: any) => console.error(`[mongo] unique index on ${m.coll} failed:`, e?.message))
+        // a partial unique index cannot answer ordinary lookups (the planner will not use it), so every such key also gets a plain index; without it a lookup by these fields reads the whole collection
+        if (Object.keys(pf).length) await c.createIndex(spec, { name: Object.keys(spec).join('_') + '_plain' }).catch(() => undefined)
       }
+      for (const spec of EXTRA_INDEXES[m.coll] ?? []) await c.createIndex(spec).catch(() => undefined)
       if (HAND().has(m.coll)) return // the hand-written ports tune their own lookup indexes
       if (m.fields.has('tenantId')) await c.createIndex({ tenantId: 1 }).catch(() => undefined)
       for (const r of m.relations) if (r.relationFromFields?.length && r.relationFromFields[0] !== 'tenantId') await c.createIndex({ [r.relationFromFields[0]]: 1 }).catch(() => undefined)

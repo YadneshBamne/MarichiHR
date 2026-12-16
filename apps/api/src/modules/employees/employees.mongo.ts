@@ -146,12 +146,23 @@ export const employeeRepository = {
     }
   },
 
+  // Codes come from a counter kept on the company (one atomic step) instead of reading every code to find the highest: that read made each
+  // new person slower the bigger the company was. The counter is seeded from the highest code once, and re-seeded if a code from a
+  // sheet or an older import is already in use.
   async generateEmployeeCodes(tenantId: string, count = 1): Promise<string[]> {
-    const t: any = await Tenant.findById(tenantId).select('employeeCodePrefix employeeCodeDigits').lean()
-    const prefix = t?.employeeCodePrefix ?? 'EMP'
-    const rows: any[] = await Employee.find({ tenantId, employeeCode: new RegExp(`^${esc(prefix)}\\d+$`) }).select('employeeCode').lean()
-    const max = rows.reduce((m, r) => Math.max(m, Number(r.employeeCode.slice(prefix.length))), 0)
-    return Array.from({ length: count }, (_, i) => `${prefix}${String(max + 1 + i).padStart(t?.employeeCodeDigits ?? 4, '0')}`)
+    const t: any = await Tenant.findById(tenantId).select('employeeCodePrefix employeeCodeDigits employeeCodeSeq').lean()
+    const prefix = t?.employeeCodePrefix ?? 'EMP', digits = t?.employeeCodeDigits ?? 4
+    const highest = async () => ((await Employee.find({ tenantId, employeeCode: new RegExp(`^${esc(prefix)}\\d+$`) }).select('employeeCode').lean()) as any[]).reduce((mx, r) => Math.max(mx, Number(r.employeeCode.slice(prefix.length))), 0)
+    const codes = (start: number) => Array.from({ length: count }, (_, k) => `${prefix}${String(start + k).padStart(digits, '0')}`)
+    if (t?.employeeCodeSeq == null) await Tenant.updateOne({ _id: tenantId, employeeCodeSeq: { $exists: false } }, { $set: { employeeCodeSeq: await highest() } })
+    const after: any = await Tenant.findOneAndUpdate({ _id: tenantId }, { $inc: { employeeCodeSeq: count } }, { returnDocument: 'after' }).select('employeeCodeSeq').lean()
+    let out = codes(after.employeeCodeSeq - count + 1)
+    if (await Employee.exists({ tenantId, employeeCode: { $in: out } })) { // a code from outside the counter is in use: start again after the highest one
+      const top = await highest()
+      await Tenant.updateOne({ _id: tenantId }, { $set: { employeeCodeSeq: top + count } })
+      out = codes(top + 1)
+    }
+    return out
   },
 }
 

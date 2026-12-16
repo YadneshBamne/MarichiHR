@@ -29,7 +29,7 @@ function model<T = any>(name: string, collection: string, def: SchemaDefinition,
 
 const S = String, B = Boolean, D = Date, N = Number
 
-export const Tenant = model('Tenant', 'tenants', {
+export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   name: { type: S, required: true }, slug: { type: S, required: true }, countryCodes: { type: [S], default: [] },
   baseCurrency: { type: S, default: 'USD' }, fiscalYearStart: { type: D, required: true }, timezone: { type: S, default: 'UTC' },
   logoUrl: S, ssoProvider: S, legalName: S, industry: S, companySize: S, primaryCountry: S,
@@ -180,6 +180,19 @@ export const AppraisalCycle = model('AppraisalCycle', 'appraisal_cycles', {}, [[
 export const Appraisal = model('Appraisal', 'appraisals', {}, [[{ cycleId: 1, employeeId: 1 }, { unique: true }], [{ tenantId: 1, employeeId: 1 }], [{ tenantId: 1, managerEmployeeId: 1 }]], false)
 export const PeerFeedback = model('PeerFeedback', 'appraisal_peer_feedback', {}, [[{ appraisalId: 1, reviewerEmployeeId: 1 }, { unique: true }], [{ tenantId: 1, reviewerEmployeeId: 1 }]], false)
 export const ImprovementPlan = model('ImprovementPlan', 'improvement_plans', {}, [[{ tenantId: 1, employeeId: 1, status: 1 }]], false)
+// Hot lookups found by the 5,000-person load test: without these the database reads every row (directory sort, bell, audit log, event pump)
+// sign-in looks people up by email, case-insensitively (collation), which only an index with the same collation can serve
+User.schema.index({ email: 1 }, { collation: { locale: 'en', strength: 2 } })
+User.schema.index({ tenantId: 1, email: 1 }, { name: 'tenant_email_ci', collation: { locale: 'en', strength: 2 } })
+Employee.schema.index({ tenantId: 1, lastName: 1, firstName: 1 })
+Employee.schema.index({ tenantId: 1, active: 1, orgUnitId: 1 })
+Employee.schema.index({ tenantId: 1, mobilePersonal: 1 }) // the phone-number-in-use check on every new person
+Employee.schema.index({ tenantId: 1, mobileWork: 1 })
+AuditLog.schema.index({ tenantId: 1, createdAt: -1 })
+AuditLog.schema.index({ tenantId: 1, entityType: 1, entityId: 1 })
+DomainEvent.schema.index({ status: 1, createdAt: 1 })
+Notification.schema.index({ tenantId: 1, userId: 1, readAt: 1 })
+Notification.schema.index({ userId: 1, createdAt: -1 })
 export const ALL_MODELS = [Tenant, Role, User, OrgUnit, Employee, RefreshToken, LeaveType, ActivityType, ExpenseCategory, PayrollInputType, ShiftTemplate, ResourceCalendar, LeaveBalance, JobPosition, AuditLog, WorkLocation, LegalEntity, PayGroup, DomainEvent, PositionHistory, SalaryRuleCategory, StatutoryTable, SalaryStructureType, SalaryStructure, GradeBand, EmployeeContract, PayrollCycle, Payslip, PayrollInput, Notification, Counter, HelpdeskCategory, HelpdeskTicket, TsProject, TsWeek, ConfirmationCase, AlumniAccess, AlumniLetter, AppraisalCompetency, AppraisalCycle, Appraisal, PeerFeedback, ImprovementPlan]
 
 // Create collections and indexes up front (needed before the first transaction writes to them)

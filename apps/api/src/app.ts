@@ -1,3 +1,4 @@
+import { invalidateOnWrite } from './shared/utils/shortCache'
 import express from 'express'
 import cors from 'cors'
 import helmet from 'helmet'
@@ -59,6 +60,7 @@ export function createApp() {
     app.use(morgan('dev'))
   }
 
+  app.use('/api/v1', invalidateOnWrite) // any change in a company clears its short-lived saved answers (see shortCache)
   app.use(healthRouter())
 
   // MongoDB mode only: the few routes that sit inline in the Postgres routers (pay groups, legal entities, flexi check)
