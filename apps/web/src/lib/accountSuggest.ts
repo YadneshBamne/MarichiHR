@@ -18,6 +18,7 @@ export function suggest(key: MappedKey, accounts: ErpAccount[]): ErpAccount | nu
   const m = MAPPED.find((x) => x.key === key)!
   let best: ErpAccount | null = null, bestScore = 0
   for (const a of accounts) {
+    if (kindOf(a) !== 'other' && kindOf(a) !== m.kind) continue // never put a liability line on an expense account, or the other way round
     const hits = (a.name.toLowerCase().match(new RegExp(m.words.source, 'g')) ?? []).length // more matching words, better match
     const score = hits * 2 + (kindOf(a) === m.kind ? 1 : 0)
     if (hits && score > bestScore) { best = a; bestScore = score }
