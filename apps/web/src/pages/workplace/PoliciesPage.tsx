@@ -8,6 +8,7 @@ import PageHeader from '../../components/ui/PageHeader'
 import { PolicyQueries, PolicyExceptions } from './PolicyRequestsPanel'
 import Modal from '../../components/ui/Modal'
 import Avatar from '../../components/ui/Avatar'
+import { useConfirm, useReason } from '../../components/ui/useConfirm'
 import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useReveal } from '../../lib/motion'
@@ -110,6 +111,8 @@ export function PolicyPage() {
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
+  const { ask, dialog } = useConfirm()
+  const { askReason, reasonDialog } = useReason()
   const { data: p, isLoading, error } = useQuery({ queryKey: ['policy', id], queryFn: async () => (await api.get(`/policies/${id}`)).data.data as Detail })
   const [editing, setEditing] = useState(false)
   const [drafting, setDrafting] = useState(false)
@@ -122,6 +125,7 @@ export function PolicyPage() {
   const v = p.current
   return (
     <div ref={root}>
+      {dialog}{reasonDialog}
       <PageHeader title={p.title} sub={<>{p.category}{v ? ` · version ${v.version}${v.effectiveFrom ? ` · effective ${day(v.effectiveFrom)}` : ''}` : ' · not published yet'}</>}
         actions={<Link to="/policies" className="btn btn-ghost btn-sm"><Icon name="chevronLeft" size={14} /> All policies</Link>} />
       <div className="dgrid">
@@ -163,14 +167,14 @@ export function PolicyPage() {
                   Draft v{p.draft.version} ready{p.draft.changeNote ? `: ${p.draft.changeNote}` : ''}
                   <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
                     <button className="btn btn-ghost btn-sm" onClick={() => setDrafting(true)}>Edit draft</button>
-                    <button className="btn btn-primary btn-sm" disabled={act.isPending} onClick={() => { if (confirm(`Publish version ${p.draft!.version}?${p.requiresAcceptance ? ' Everyone in the audience will be asked to accept it.' : ''}`)) act.mutate(async () => { await api.post(`/policies/${p.id}/publish`, {}); toast(`Version ${p.draft!.version} published`) }) }}>Publish v{p.draft.version}</button>
+                    <button className="btn btn-primary btn-sm" disabled={act.isPending} onClick={() => ask({ title: `Publish version ${p.draft!.version}?`, message: p.critical ? <><strong>This is a critical policy.</strong> As soon as it is published, everyone in the audience is blocked from using MarichiHR (except to read and accept it, and to raise a grievance) until they accept it. Publish it at a time when people can read it.</> : p.requiresAcceptance ? 'Everyone in the audience will be asked to accept it.' : 'It becomes the current version for the audience.', confirm: 'Publish', danger: !!p.critical }, () => act.mutate(async () => { await api.post(`/policies/${p.id}/publish`, {}); toast(`Version ${p.draft!.version} published`) }))}>Publish v{p.draft.version}</button>
                   </div>
                 </div>
               ) : <button className="btn btn-ghost btn-sm" onClick={() => setDrafting(true)}><Icon name="file" size={14} /> Write a new version</button>}
               <button className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}><Icon name="sliders" size={14} /> Title, category & audience</button>
               <button className="btn btn-ghost btn-sm" onClick={() => {
-                const code = window.prompt(`Country for the variant (${Object.keys(COUNTRIES).join(', ')})`)?.trim().toUpperCase()
-                if (!code) return
+                askReason({ title: 'Copy as a country variant', label: `Country code (${Object.keys(COUNTRIES).join(', ')})`, confirm: 'Create the draft', min: 2 }, (typed) => {
+                const code = typed.trim().toUpperCase()
                 if (!COUNTRIES[code]) { toast('Use one of: ' + Object.keys(COUNTRIES).join(', '), 'error'); return }
                 act.mutate(async () => {
                   const body = (p.draft ?? p.current)?.body ?? ''
@@ -178,8 +182,9 @@ export function PolicyPage() {
                   toast(`Draft variant for ${COUNTRIES[code]} created. Adjust it, then publish. Limit the original to the other countries if needed.`)
                   navigate(`/policies/${r.data.data.id}`)
                 })
+                })
               }}><Icon name="copy" size={14} /> Copy as a country variant</button>
-              <button className="btn btn-ghost btn-sm" disabled={act.isPending} onClick={() => { if (confirm(`Archive “${p.title}”? It disappears for everyone.`)) act.mutate(async () => { await api.post(`/policies/${p.id}/archive`); toast('Archived'); navigate('/policies') }) }}>Archive</button>
+              <button className="btn btn-ghost btn-sm" disabled={act.isPending} onClick={() => ask({ title: `Archive “${p.title}”?`, message: 'It disappears for everyone.', confirm: 'Archive', danger: true }, () => act.mutate(async () => { await api.post(`/policies/${p.id}/archive`); toast('Archived'); navigate('/policies') }))}>Archive</button>
             </section>
             {v && p.requiresAcceptance && <Acceptances id={p.id} />}
           </aside>

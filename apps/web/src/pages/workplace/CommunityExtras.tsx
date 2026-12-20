@@ -8,6 +8,7 @@ import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useOrgTree } from '../../lib/hooks/useEmployees'
 import { flattenUnits } from './AnnouncementsPage'
+import { useConfirm } from '../../components/ui/useConfirm'
 
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 
@@ -15,7 +16,7 @@ const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 // **bold**, _italic_, `code`, [text](https://… or /path), "- " lists, blank lines between paragraphs
 function inline(text: string): ReactNode[] {
   const out: ReactNode[] = []
-  const re = /(\*\*[^*]+\*\*|_[^_\s][^_]*_|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\))/g
+  const re = /(\*\*[^*]+\*\*|_[^_\s][^_]*_|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/(?!\/))[^)\s]+\))/g
   let last = 0, m: RegExpExecArray | null, k = 0
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index))
@@ -25,7 +26,7 @@ function inline(text: string): ReactNode[] {
     else if (t.startsWith('`')) out.push(<code key={k++} style={{ background: 'var(--well)', padding: '1px 5px', borderRadius: 6, fontSize: '0.92em' }}>{t.slice(1, -1)}</code>)
     else {
       const [, label, href] = t.match(/^\[([^\]]+)\]\(([^)]+)\)$/)!
-      out.push(href.startsWith('/') ? <Link key={k++} className="link" to={href}>{label}</Link> : <a key={k++} className="link" href={href} target="_blank" rel="noopener noreferrer">{label}</a>)
+      out.push(href.startsWith('/') && !href.startsWith('//') ? <Link key={k++} className="link" to={href}>{label}</Link> : <a key={k++} className="link" href={href} target="_blank" rel="noopener noreferrer">{label}</a>)
     }
     last = m.index + t.length
   }
@@ -118,6 +119,7 @@ export function NewSpace({ onClose }: { onClose: () => void }) {
 // ─── Events ───────────────────────────────────────────────────────────────────────────────────────────
 const KIND: Record<string, string> = { townhall: 'Townhall', celebration: 'Celebration', training: 'Training', other: 'Event' }
 export function Events() {
+  const { ask, dialog } = useConfirm()
   const { hasRole } = useAuth()
   const hr = hasRole('hr_admin') || hasRole('system_admin')
   const toast = useToast()
@@ -135,6 +137,7 @@ export function Events() {
   })
   return (
     <div style={{ display: 'grid', gap: 'var(--gap)' }}>
+      {dialog}
       {(hr || mine.length > 0) && <div><button className="btn btn-primary btn-sm" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> New event</button></div>}
       {isLoading ? <div className="skeleton" style={{ height: 120, borderRadius: 22 }} /> : !data.length ? <section className="card" style={{ padding: 24 }}><p className="dim">No events in the next four months.</p></section> : data.map((e) => {
         const d = new Date(e.startsAt)
@@ -148,7 +151,7 @@ export function Events() {
             </div>
             {!e.cancelled && <div style={{ display: 'flex', gap: 6 }}>
               {(['going', 'maybe', 'no'] as const).map((s) => <button key={s} className={`btn btn-sm ${e.myRsvp === s ? 'btn-primary' : 'btn-ghost'}`} disabled={act.isPending} onClick={() => act.mutate({ path: `/forums/events/${e.id}/rsvp`, body: { status: s } })}>{s === 'going' ? 'Going' : s === 'maybe' ? 'Maybe' : 'Can’t go'}</button>)}
-              {(e.mine || hr) && <button className="btn btn-ghost btn-sm" onClick={() => { if (confirm('Cancel this event? People who answered are told.')) act.mutate({ path: `/forums/events/${e.id}/cancel` }) }}>Cancel event</button>}
+              {(e.mine || hr) && <button className="btn btn-ghost btn-sm" onClick={() => ask({ title: 'Cancel this event?', message: 'People who answered are told.', confirm: 'Cancel the event', danger: true }, () => act.mutate({ path: `/forums/events/${e.id}/cancel` }))}>Cancel event</button>}
             </div>}
           </section>
         )

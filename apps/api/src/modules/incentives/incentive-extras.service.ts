@@ -303,6 +303,9 @@ export async function awardKudosPoints(tenantId: string, kudosId: string, toEmpl
   if (!k) return
   const recent = await prisma.kudos.findMany({ where: { tenantId, fromUserId: k.fromUserId, toEmployeeId, id: { not: k.id }, createdAt: { gte: new Date(k.createdAt.getTime() - 30 * 86_400_000) } }, select: { id: true } })
   if (recent.length && (await prisma.kudosPoint.count({ where: { tenantId, kudosId: { in: recent.map((r) => r.id) } } }))) return
+  // points count for the first 5 kudos a person receives in a month (kudos still show on the wall after that)
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))
+  if ((await prisma.kudosPoint.count({ where: { tenantId, employeeId: toEmployeeId, reason: 'Kudos received', createdAt: { gte: monthStart } } })) >= 5) return
   const expiresAt = s.pointsExpireMonths > 0 ? new Date(Date.now() + s.pointsExpireMonths * 30.44 * 86_400_000) : null
   await prisma.kudosPoint.create({ data: { tenantId, employeeId: toEmployeeId, points: s.kudosPoints, reason: 'Kudos received', kudosId, expiresAt } }).catch(() => null)
 }

@@ -4,6 +4,24 @@ import { AppError } from '../../shared/utils/AppError'
 import { AccessUser } from '../../shared/utils/access'
 import { assertTargets, audienceUsers, inAudience, scopeOf } from '../../shared/utils/audience'
 
+// Edit distance, giving up above `max` (banded, so long texts stay cheap): tells a typo fix from a real change
+export function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    let best = i
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      cur.push(v)
+      if (v < best) best = v
+    }
+    if (best > max) return max + 1
+    prev = cur
+  }
+  return prev[b.length]
+}
+
 export interface AnnouncementIn {
   title: string; body: string; departmentIds?: string[]; workLocationIds?: string[]
   pinned?: boolean; requiresAck?: boolean; publishAt?: string | null; expiresAt?: string | null
@@ -38,7 +56,7 @@ export const announcementService = {
         where: { tenantId: user.tenantId, ...live() },
         include: { reads: { where: { userId: user.userId } } },
         orderBy: [{ pinned: 'desc' }, { publishAt: 'desc' }],
-        take: 200,
+        take: 1000, // audience is applied below, so look at plenty before trimming
       }),
       scopeOf(user.tenantId, user.employeeId),
     ])
@@ -100,10 +118,17 @@ export const announcementService = {
     for (const k of ['title', 'body', 'departmentIds', 'workLocationIds', 'pinned', 'requiresAck'] as const) if (body[k] !== undefined) data[k] = body[k]
     if (body.publishAt) data.publishAt = publishAt
     if (body.expiresAt !== undefined) data.expiresAt = expiresAt
-    const a = await prisma.announcement.update({ where: { id }, data })
-    await prisma.auditLog.create({ data: { tenantId: user.tenantId, userId: user.userId, action: 'ANNOUNCEMENT_UPDATED', entityType: 'announcement', entityId: id, newValue: data as any } })
+    // Once people have been told: a typo fix is made quietly; anything bigger (a different text, audience or acknowledgement rule) is a new version that everyone is told about and must read and acknowledge again
+    const typo = (body.title === undefined || editDistance(before.title, body.title, 3) <= 3) && (body.body === undefined || editDistance(before.body, body.body, Math.max(5, Math.floor(before.body.length * 0.05))) <= Math.max(5, Math.floor(before.body.length * 0.05)))
+    const sameJson = (x: unknown, y: unknown) => JSON.stringify([...((x as string[]) ?? [])].sort()) === JSON.stringify([...((y as string[]) ?? [])].sort())
+    const audienceChanged = (body.departmentIds !== undefined && !sameJson(body.departmentIds, before.departmentIds)) || (body.workLocationIds !== undefined && !sameJson(body.workLocationIds, before.workLocationIds))
+    const ackChanged = body.requiresAck !== undefined && body.requiresAck !== before.requiresAck
+    const revised = !!before.notifiedAt && (!typo || audienceChanged || ackChanged)
+    const a = await prisma.announcement.update({ where: { id }, data: revised ? { ...data, notifiedAt: null } : data })
+    if (revised) await prisma.announcementRead.deleteMany({ where: { announcementId: id } })
+    await prisma.auditLog.create({ data: { tenantId: user.tenantId, userId: user.userId, action: revised ? 'ANNOUNCEMENT_REVISED' : 'ANNOUNCEMENT_UPDATED', entityType: 'announcement', entityId: id, newValue: data as any, ...(revised && { oldValue: { title: before.title, body: before.body } as any }) } })
     await publishIfDue(user.tenantId, id)
-    return a
+    return { ...a, revised }
   },
 
   async archive(user: AccessUser, id: string) {

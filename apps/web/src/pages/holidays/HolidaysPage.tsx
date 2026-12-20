@@ -9,6 +9,7 @@ import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useReveal } from '../../lib/motion'
 import MasterSelect from '../../components/ui/MasterSelect'
+import { useConfirm } from '../../components/ui/useConfirm'
 
 interface Holiday { id: string; name: string; date: string; type: string; isOptional: boolean }
 // Optional holidays (MongoDB API): per calendar the quota, and which optional holidays the viewer picked
@@ -67,6 +68,7 @@ export default function HolidaysPage() {
   const [day, setDay] = useState<string | null>(null)
   const root = useReveal<HTMLDivElement>(isLoading)
   const refresh = () => { qc.invalidateQueries({ queryKey: ['holidays'] }); qc.invalidateQueries({ queryKey: ['holidays-optional'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }) }
+  const { ask, dialog } = useConfirm()
   const call = useMutation({
     mutationFn: async (f: () => Promise<unknown>) => f(),
     onSuccess: refresh,
@@ -98,6 +100,7 @@ export default function HolidaysPage() {
 
   return (
     <div ref={root}>
+      {dialog}
       <PageHeader
         title="Holiday calendar"
         sub={isLoading ? 'Loading…' : canManage ? `${calendars.length} calendar${calendars.length === 1 ? '' : 's'} for ${year}` : `${offDays} weekday holiday${offDays === 1 ? '' : 's'} for you in ${year}`}
@@ -167,7 +170,7 @@ export default function HolidaysPage() {
                   <button className="btn btn-ghost btn-sm" onClick={() => setAdding(c)}><Icon name="plus" size={13} /> Add holidays</button>
                   <button className="btn btn-ghost btn-sm" onClick={() => setEditing(c)}>Edit</button>
                   <button className="btn btn-ghost btn-sm" disabled={call.isPending} onClick={() => call.mutate(async () => { await api.post(`/holidays/calendars/${c.id}/copy`, { year: c.year + 1 }); toast(`Copied to ${c.year + 1}. Check the dates of moving festivals.`); setYear(c.year + 1) })}>Copy to {c.year + 1}</button>
-                  <button className="btn btn-ghost btn-sm" disabled={call.isPending} onClick={() => { if (confirm(`Archive "${c.name}"? Its holidays stop counting.`)) call.mutate(() => api.post(`/holidays/calendars/${c.id}/archive`)) }}>Archive</button>
+                  <button className="btn btn-ghost btn-sm" disabled={call.isPending} onClick={() => ask({ title: `Archive "${c.name}"?`, message: 'Its holidays stop counting.', confirm: 'Archive', danger: true }, () => call.mutate(() => api.post(`/holidays/calendars/${c.id}/archive`)))}>Archive</button>
                 </div>
               )}
             </div>
@@ -185,7 +188,7 @@ export default function HolidaysPage() {
                           pick={pi ? { picked: pi.pickedByMe, canChange: pi.canChange, quotaLeft: (oc?.quota ?? 0) - (oc?.picked ?? 0), busy: pick.isPending } : null}
                           onPick={(on) => pick.mutate({ id: h.id, on })}
                           onSave={(patch) => call.mutate(() => api.patch(`/holidays/${h.id}`, patch))}
-                          onRemove={() => { if (confirm(`Remove ${h.name}?`)) call.mutate(() => api.post(`/holidays/${h.id}/archive`)) }} />
+                          onRemove={() => ask({ title: `Remove ${h.name}?`, message: 'It stops counting as a day off for everyone.', confirm: 'Remove', danger: true }, () => call.mutate(() => api.post(`/holidays/${h.id}/archive`)))} />
                       )
                     })}
                   </tbody>

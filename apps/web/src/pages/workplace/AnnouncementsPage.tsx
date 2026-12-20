@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useConfirm } from '../../components/ui/useConfirm'
 import api from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
 import { useOrgTree, useWorkLocations } from '../../lib/hooks/useEmployees'
@@ -100,6 +101,7 @@ function Manage({ onEdit, onReaders }: { onEdit: (m: Managed) => void; onReaders
   const qc = useQueryClient()
   const toast = useToast()
   const { data: rows = [], isLoading } = useQuery({ queryKey: ['announcements-manage'], queryFn: async () => (await api.get('/announcements/manage')).data.data as Managed[] })
+  const { ask, dialog } = useConfirm()
   const archive = useMutation({
     mutationFn: (id: string) => api.post(`/announcements/${id}/archive`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['announcements'] }); qc.invalidateQueries({ queryKey: ['announcements-manage'] }); toast('Archived') },
@@ -109,6 +111,7 @@ function Manage({ onEdit, onReaders }: { onEdit: (m: Managed) => void; onReaders
   if (!rows.length) return <section data-card className="card" style={{ padding: 28, textAlign: 'center' }}><p className="dim">No announcements yet. Use “New announcement”.</p></section>
   return (
     <section data-card className="card" style={{ padding: 8, overflowX: 'auto' }}>
+      {dialog}
       <table className="tbl" style={{ width: '100%', minWidth: 640 }}>
         <thead><tr><th>Announcement</th><th>Status</th><th>Reach</th><th>Read</th><th /></tr></thead>
         <tbody>
@@ -121,7 +124,7 @@ function Manage({ onEdit, onReaders }: { onEdit: (m: Managed) => void; onReaders
               <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                 <button className="btn btn-ghost btn-sm" onClick={() => onReaders(m)}>Who read it</button>
                 <button className="btn btn-ghost btn-sm" onClick={() => onEdit(m)}>Edit</button>
-                <button className="btn btn-ghost btn-sm" disabled={archive.isPending} onClick={() => { if (confirm(`Archive “${m.title}”? It disappears for everyone.`)) archive.mutate(m.id) }}>Archive</button>
+                <button className="btn btn-ghost btn-sm" disabled={archive.isPending} onClick={() => ask({ title: `Archive “${m.title}”?`, message: 'It disappears for everyone.', confirm: 'Archive', danger: true }, () => archive.mutate(m.id))}>Archive</button>
               </td>
             </tr>
           ))}
@@ -154,10 +157,11 @@ function Editor({ item, onClose }: { item: Managed | null; onClose: () => void }
         expiresAt: f.expiresAt ? new Date(f.expiresAt).toISOString() : null,
       }
       if (f.schedule && f.publishAt && (!item || item.status === 'scheduled')) body.publishAt = new Date(f.publishAt).toISOString()
-      if (item) await api.patch(`/announcements/${item.id}`, body)
+      let revised = false
+      if (item) revised = !!(await api.patch(`/announcements/${item.id}`, body)).data.data?.revised
       else await api.post('/announcements', body)
       qc.invalidateQueries({ queryKey: ['announcements'] }); qc.invalidateQueries({ queryKey: ['announcements-manage'] })
-      toast(item ? 'Saved' : f.schedule && f.publishAt ? 'Scheduled' : 'Published. Everyone in the audience gets a notification.')
+      toast(item ? (revised ? 'Saved as a new version. Everyone is told and asked to read it again.' : 'Saved') : f.schedule && f.publishAt ? 'Scheduled' : 'Published. Everyone in the audience gets a notification.')
       onClose()
     } catch (e) { toast(errMsg(e), 'error') } finally { setBusy(false) }
   }
@@ -165,6 +169,7 @@ function Editor({ item, onClose }: { item: Managed | null; onClose: () => void }
   return (
     <Modal open onClose={onClose} title={item ? 'Edit announcement' : 'New announcement'} width={640}>
       <div style={{ display: 'grid', gap: 12 }}>
+        {item && item.status !== 'scheduled' && <p className="well dim" style={{ margin: 0, padding: 10, fontSize: 13 }}>People have already been told about this. Fixing a typo is done quietly. Any bigger change (a different text, who sees it, or whether they must acknowledge) is sent again, and everyone must read and acknowledge it again.</p>}
         <label className="field"><span>Title</span><input className="input" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={140} /></label>
         <label className="field"><span>Message</span><textarea className="input" rows={6} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} style={{ height: 'auto', padding: 12 }} maxLength={10000} /></label>
         <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}>

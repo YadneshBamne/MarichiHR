@@ -164,7 +164,7 @@ export default function RequestsPage() {
   const overdue = data.filter((r) => r.overdue).length
   return (
     <div ref={root}>
-      <PageHeader title={hr ? 'Onboarding & requests' : 'My requests'} sub={hr ? 'Ask new joiners and staff to complete their details, then check each section' : 'Details HR has asked you to complete'}
+      <PageHeader title={hr ? 'Onboarding' : 'My requests'} sub={hr ? 'Ask new joiners and staff to complete their details, then check each section' : 'Details HR has asked you to complete'}
         actions={<>{hr && <SearchField value={q} onChange={setQ} placeholder="Search by person" width={220} />}{hr && <button className="btn btn-primary btn-sm" onClick={() => setCreating(true)}><Icon name="plus" size={14} /> Ask for details</button>}</>}>
         <div style={{ display: 'flex', gap: 6, marginTop: 14, flexWrap: 'wrap', alignItems: 'center' }}>
           {[['open', 'Open'], ['completed', 'Completed'], ...(hr ? [['cancelled', 'Cancelled']] : []), ['', 'All']].map(([k, l]) => <button key={k} className="chip" aria-pressed={status === k} onClick={() => setStatus(k)} style={status === k ? { background: 'var(--night)', color: 'var(--night-ink)' } : undefined}>{l}</button>)}

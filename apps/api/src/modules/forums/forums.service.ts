@@ -30,6 +30,8 @@ export const ThreadBody = z.object({
 }).strict()
 export const CommentBody = z.object({ body: z.string().trim().min(1).max(5000), mentions, attachmentIds: z.array(z.string().uuid()).max(5).optional() }).strict()
 export const KudosBody = z.object({ toEmployeeId: z.string().uuid(), badge: z.enum(BADGES), message: z.string().trim().min(3).max(500) }).strict()
+export const KUDOS_GIVEN_PER_MONTH = 5
+const EDIT_WINDOW_MS = 15 * 60_000
 export const ReportBody = z.object({ targetType: z.enum(['thread', 'comment', 'kudos']), targetId: z.string().uuid(), reason: z.string().trim().min(3).max(500) }).strict()
 
 async function names(userIds: string[]) {
@@ -37,10 +39,12 @@ async function names(userIds: string[]) {
   return new Map(rows.map((r) => [r.id, r]))
 }
 
-async function notifyMentions(u: AccessUser, employeeIds: string[] | undefined, title: string, link: string, entityId: string) {
+async function notifyMentions(u: AccessUser, employeeIds: string[] | undefined, title: string, link: string, entityId: string, space: any) {
   if (!employeeIds?.length) return
   const users = await prisma.employee.findMany({ where: { tenantId: u.tenantId, id: { in: employeeIds }, active: true }, select: { userId: true } })
-  const ids = users.map((x) => x.userId).filter((x): x is string => !!x && x !== u.userId)
+  // a mention never reaches someone who cannot see the space (it would leak the title of a private thread)
+  const readers = new Set(await spaceAudience(u.tenantId, space))
+  const ids = users.map((x) => x.userId).filter((x): x is string => !!x && x !== u.userId && readers.has(x))
   const me = await prisma.user.findUnique({ where: { id: u.userId }, select: { fullName: true } })
   await notify({ tenantId: u.tenantId, userIds: ids, type: 'forum.mention', title: `${me?.fullName ?? 'Someone'} mentioned you`, body: title, link, entityType: 'forum_thread', entityId })
 }
@@ -143,7 +147,7 @@ export const forumsService = {
         ...(b.poll && { poll: { create: { question: b.poll.question, multi: b.poll.multi, closesAt: b.poll.closesAt ? new Date(b.poll.closesAt) : null, options: b.poll.options.map((label) => ({ id: randomUUID().slice(0, 8), label })) } } }),
       },
     })
-    await notifyMentions(u, b.mentions, t.title, `/community/${t.id}`, t.id)
+    await notifyMentions(u, b.mentions, t.title, `/community/${t.id}`, t.id, space)
     // People following the space, a tag on it or the author hear about it (if they can see the space)
     const follows = await prisma.forumFollow.findMany({ where: { tenantId: u.tenantId, OR: [{ kind: 'space', key: space.id }, { kind: 'user', key: u.userId }, ...(tags.length ? [{ kind: 'tag', key: { in: tags } }] : [])] }, select: { userId: true } })
     const readers = new Set(await spaceAudience(u.tenantId, space))
@@ -160,7 +164,7 @@ export const forumsService = {
     await prisma.forumThread.update({ where: { id: threadId }, data: { lastActivityAt: new Date() } })
     // The thread's author hears about replies; mentioned people hear they were mentioned
     if (t.authorUserId !== u.userId) await notify({ tenantId: u.tenantId, userIds: [t.authorUserId], type: 'forum.reply', title: `New reply: ${t.title}`, body: b.body.slice(0, 160), link: `/community/${t.id}`, entityType: 'forum_thread', entityId: t.id })
-    await notifyMentions(u, b.mentions, t.title, `/community/${t.id}`, t.id)
+    await notifyMentions(u, b.mentions, t.title, `/community/${t.id}`, t.id, t.space)
     return c
   },
   async vote(u: AccessUser, threadId: string, optionIds: string[]) {
@@ -213,6 +217,8 @@ export const forumsService = {
     if (b.toEmployeeId === u.employeeId) throw new AppError('Kudos are for someone else', 400)
     const to = await prisma.employee.findFirst({ where: { id: b.toEmployeeId, tenantId: u.tenantId, active: true } })
     if (!to) throw new AppError('Person not found', 404)
+    const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1))
+    if ((await prisma.kudos.count({ where: { tenantId: u.tenantId, fromUserId: u.userId, hidden: false, createdAt: { gte: monthStart } } })) >= KUDOS_GIVEN_PER_MONTH) throw new AppError(`You can give ${KUDOS_GIVEN_PER_MONTH} kudos a month. Come back next month.`, 429, 'KUDOS_LIMIT')
     const k = await prisma.kudos.create({ data: { tenantId: u.tenantId, fromUserId: u.userId, toEmployeeId: to.id, badge: b.badge, message: b.message } })
     await awardKudosPoints(u.tenantId, k.id, to.id)
     const uid = await userIdOfEmployee(u.tenantId, to.id)
@@ -232,10 +238,14 @@ export const forumsService = {
 
   // ─── Reports ──────────────────────────────────────────────
   async report(u: AccessUser, b: z.infer<typeof ReportBody>) {
-    const exists = b.targetType === 'thread' ? await prisma.forumThread.count({ where: { id: b.targetId, tenantId: u.tenantId } })
-      : b.targetType === 'comment' ? await prisma.forumComment.count({ where: { id: b.targetId, tenantId: u.tenantId } })
-        : await prisma.kudos.count({ where: { id: b.targetId, tenantId: u.tenantId } })
+    // only what the person can see can be reported (so a report cannot be used to find out that a private thread exists)
+    let exists = 0
+    if (b.targetType === 'thread') { try { await loadThread(u, b.targetId); exists = 1 } catch { exists = 0 } }
+    else if (b.targetType === 'comment') { const c = await prisma.forumComment.findFirst({ where: { id: b.targetId, tenantId: u.tenantId, hidden: false } }); if (c) { try { await loadThread(u, c.threadId); exists = 1 } catch { exists = 0 } } }
+    else exists = await prisma.kudos.count({ where: { id: b.targetId, tenantId: u.tenantId, hidden: false } })
     if (!exists) throw new AppError('Not found', 404)
+    if (await prisma.forumReport.findFirst({ where: { tenantId: u.tenantId, reporterUserId: u.userId, targetType: b.targetType, targetId: b.targetId, status: 'open' } })) return { reported: true }
+    if ((await prisma.forumReport.count({ where: { tenantId: u.tenantId, reporterUserId: u.userId, createdAt: { gte: new Date(Date.now() - 86_400_000) } } })) >= 10) throw new AppError('You have sent many reports today. HR will look at them; try again tomorrow.', 429, 'REPORT_LIMIT')
     const r = await prisma.forumReport.create({ data: { tenantId: u.tenantId, targetType: b.targetType, targetId: b.targetId, reporterUserId: u.userId, reason: b.reason } })
     const { userIdsWithRole } = await import('../../infrastructure/notifications/notify')
     await notify({ tenantId: u.tenantId, userIds: (await userIdsWithRole(u.tenantId, 'hr_admin')).filter((x) => x !== u.userId), type: 'forum.report', title: 'A post was reported', body: b.reason, link: '/community?tab=moderation', entityType: 'forum_report', entityId: r.id })
@@ -257,6 +267,30 @@ export const forumsService = {
       return { id: r.id, targetType: r.targetType, targetId: r.targetId, reason: r.reason, reporter: n.get(r.reporterUserId)?.fullName ?? null, createdAt: r.createdAt, content: t ? (t.title ? `${t.title}: ${t.body}` : t.body ?? t.message) : null, threadId: r.targetType === 'thread' ? r.targetId : t?.threadId ?? null, hidden: !!t?.hidden }
     })
   },
+  // The author can fix or withdraw their own post or comment for 15 minutes
+  async editMine(u: AccessUser, kind: 'thread' | 'comment', id: string, b: { title?: string; body?: string }) {
+    const row: any = kind === 'thread' ? await prisma.forumThread.findFirst({ where: { id, tenantId: u.tenantId } }) : await prisma.forumComment.findFirst({ where: { id, tenantId: u.tenantId } })
+    if (!row || row.authorUserId !== u.userId || row.hidden) throw new AppError('Not found', 404)
+    if (Date.now() - +row.createdAt > EDIT_WINDOW_MS) throw new AppError('You can change a post for 15 minutes after writing it', 403, 'EDIT_WINDOW_CLOSED')
+    await assertClean(u.tenantId, ...[b.title, b.body].filter((x): x is string => !!x))
+    const data: Record<string, unknown> = {}
+    if (b.body !== undefined) data.body = b.body
+    if (kind === 'thread' && b.title !== undefined) data.title = b.title
+    if (!Object.keys(data).length) throw new AppError('Nothing to change', 400)
+    return kind === 'thread' ? prisma.forumThread.update({ where: { id }, data }) : prisma.forumComment.update({ where: { id }, data })
+  },
+  async deleteMine(u: AccessUser, kind: 'thread' | 'comment', id: string) {
+    const row: any = kind === 'thread' ? await prisma.forumThread.findFirst({ where: { id, tenantId: u.tenantId } }) : await prisma.forumComment.findFirst({ where: { id, tenantId: u.tenantId } })
+    if (!row || row.authorUserId !== u.userId) throw new AppError('Not found', 404)
+    if (Date.now() - +row.createdAt > EDIT_WINDOW_MS) throw new AppError('You can withdraw a post for 15 minutes after writing it. Ask HR after that.', 403, 'EDIT_WINDOW_CLOSED')
+    if (kind === 'thread') {
+      if (await prisma.forumComment.count({ where: { threadId: id, tenantId: u.tenantId } })) throw new AppError('Others have already replied, so it can no longer be withdrawn. Ask HR.', 409)
+      await prisma.forumThread.update({ where: { id }, data: { hidden: true } })
+    } else await prisma.forumComment.update({ where: { id }, data: { hidden: true } })
+    await prisma.auditLog.create({ data: { tenantId: u.tenantId, userId: u.userId, action: 'FORUM_POST_WITHDRAWN', entityType: `forum_${kind}`, entityId: id } })
+    return { withdrawn: true }
+  },
+
   // Resolve: hide the content, or keep it
   async resolve(u: AccessUser, id: string, hide: boolean) {
     if (!isMod(u)) throw new AppError('Only HR moderates', 403)

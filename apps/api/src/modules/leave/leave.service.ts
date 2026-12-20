@@ -30,7 +30,7 @@ import { leaveExtras } from './leave-extras.service'
 import { assertStatutoryFloor, statutoryFloor } from './leave-rules'
 
 // Working days in the range (the person's working week, Monday to Friday unless the company changed it) minus their (mandatory) public holidays
-function computeWorkingDays(startDate: Date, endDate: Date, startHalf?: string, endHalf?: string, holidays: Map<string, string> = new Map(), workDays: Set<number> = new Set(DEFAULT_WORK_DAYS)): number {
+export function computeWorkingDays(startDate: Date, endDate: Date, startHalf?: string, endHalf?: string, holidays: Map<string, string> = new Map(), workDays: Set<number> = new Set(DEFAULT_WORK_DAYS)): number {
   let days = 0
   const current = new Date(startDate)
 

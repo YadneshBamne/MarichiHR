@@ -1,3 +1,4 @@
+import { assertHolidayDatesOpen, reconcileHoliday } from './holiday-reconcile'
 import { prisma } from '../../infrastructure/database/prisma'
 import { assertMasters } from '../masters/masters.service'
 import { AppError } from '../../shared/utils/AppError'
@@ -41,6 +42,12 @@ async function holidayTypes(tenantId: string, holidays: { type?: string | null }
   for (const type of new Set(holidays.map((h) => h.type).filter(Boolean) as string[])) await assertMasters(tenantId, { holiday_type: type })
 }
 
+// Optional-holiday picks (MongoDB API) of a holiday that is no longer optional or has been removed
+async function dropPicks(holidayId: string) {
+  if (process.env.DB_PROVIDER !== 'mongo') return
+  await (await import('mongoose')).default.connection.collection('optional_holiday_picks').deleteMany({ holidayId } as any)
+}
+
 export const holidayService = {
   async list(user: AccessUser, year: number) {
     const [calendars, locations, me] = await Promise.all([
@@ -82,6 +89,8 @@ export const holidayService = {
     await holidayTypes(user.tenantId, body.holidays ?? [])
     await assertLocation(user.tenantId, body.workLocationId)
     checkDates(body.year, body.holidays ?? [])
+    const twin = await prisma.holidayCalendar.findFirst({ where: { tenantId: user.tenantId, active: true, year: body.year, countryCode: body.countryCode ?? null, workLocationId: body.workLocationId ?? null } })
+    if (twin) throw new AppError(`There is already a calendar for ${body.year} for this country and office (${twin.name}). Add the holidays to it instead.`, 409, 'CALENDAR_EXISTS')
     const cal = await prisma.holidayCalendar.create({
       data: {
         tenantId: user.tenantId, name: body.name, year: body.year, countryCode: body.countryCode ?? null, workLocationId: body.workLocationId ?? null,
@@ -124,17 +133,20 @@ export const holidayService = {
 
   async addHolidays(user: AccessUser, id: string, holidays: HolidayIn[]) {
     const cal = await calendarOf(user, id)
+    await assertHolidayDatesOpen(user.tenantId, holidays.map((h) => normaliseDateInput(h.date)))
     const existing = await prisma.holiday.findMany({ where: { calendarId: id, active: true }, select: { date: true } })
     checkDates(cal.year, holidays, existing.map((e) => e.date))
     await holidayTypes(user.tenantId, holidays)
     await prisma.holiday.createMany({ data: holidays.map((h) => ({ calendarId: id, name: h.name, date: normaliseDateInput(h.date), type: h.type ?? 'national', isOptional: h.isOptional ?? false })) })
     await audit(user, 'HOLIDAYS_ADDED', id, { holidays })
+    for (const h of holidays) if (!h.isOptional) await reconcileHoliday(user.tenantId, normaliseDateInput(h.date), cal)
     return prisma.holiday.findMany({ where: { calendarId: id, active: true }, orderBy: { date: 'asc' } })
   },
 
   async updateHoliday(user: AccessUser, holidayId: string, body: Partial<HolidayIn>) {
     const h = await prisma.holiday.findFirst({ where: { id: holidayId, active: true, calendar: { tenantId: user.tenantId, active: true } }, include: { calendar: true } })
     if (!h) throw new AppError('Holiday not found', 404)
+    await assertHolidayDatesOpen(user.tenantId, [h.date, ...(body.date ? [normaliseDateInput(body.date)] : [])])
     if (body.date && body.date !== ymd(h.date)) {
       const others = await prisma.holiday.findMany({ where: { calendarId: h.calendarId, active: true, id: { not: h.id } }, select: { date: true } })
       checkDates(h.calendar.year, [{ name: body.name ?? h.name, date: body.date }], others.map((o) => o.date))
@@ -146,13 +158,16 @@ export const holidayService = {
     if (body.isOptional !== undefined) data.isOptional = body.isOptional
     const updated = await prisma.holiday.update({ where: { id: h.id }, data })
     await audit(user, 'HOLIDAY_UPDATED', h.calendarId, { holidayId: h.id, ...body })
+    if (!updated.isOptional) { await dropPicks(h.id); await reconcileHoliday(user.tenantId, updated.date, h.calendar) }
     return updated
   },
 
   async archiveHoliday(user: AccessUser, holidayId: string) {
     const h = await prisma.holiday.findFirst({ where: { id: holidayId, active: true, calendar: { tenantId: user.tenantId, active: true } } })
     if (!h) throw new AppError('Holiday not found', 404)
+    await assertHolidayDatesOpen(user.tenantId, [h.date])
     await prisma.holiday.update({ where: { id: h.id }, data: { active: false } })
+    await dropPicks(h.id)
     await audit(user, 'HOLIDAY_REMOVED', h.calendarId, { holidayId: h.id, name: h.name, date: ymd(h.date) })
     return { archived: true }
   },

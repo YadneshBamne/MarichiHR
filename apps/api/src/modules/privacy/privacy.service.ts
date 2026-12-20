@@ -39,6 +39,8 @@ export const privacyService = {
       prisma.attendanceRecord.findMany({ where: { employeeId: id, date: { gte: new Date(Date.now() - 730 * 86_400_000) } }, select: { date: true, checkInTime: true, checkOutTime: true, status: true }, orderBy: { date: 'desc' } }),
       canAccessCompensation(u, id).then((ok) => ok ? prisma.payslip.findMany({ where: { employeeId: id, payrollCycle: { status: { in: ['disbursed', 'locked'] } } }, select: { grossEarnings: true, totalDeductions: true, netPay: true, currency: true, payrollCycle: { select: { payPeriodStart: true, payPeriodEnd: true } } } }) : null),
     ])
+    // cases this person raised under their own name (never anonymous ones, which hold no link to anyone, and never HR's internal notes)
+    const grievances = await prisma.grievance.findMany({ where: { tenantId: u.tenantId, raisedByUserId: e.userId }, select: { ticketNo: true, category: true, subject: true, description: true, status: true, createdAt: true, resolvedAt: true }, orderBy: { createdAt: 'desc' } })
     const strip = (rows: any[]) => rows.map(({ id: _i, tenantId: _t, employeeId: _e, ...r }) => r)
     await audit(u, 'PERSONAL_DATA_EXPORTED', id, { by: u.employeeId === id ? 'self' : 'hr' })
     return {
@@ -53,6 +55,7 @@ export const privacyService = {
         customFields: e.customFields,
       },
       login: user, addresses: strip(addresses), family: strip(family), emergencyContacts: strip(emergency), education: strip(education), previousEmployment: strip(previous), identities, documents,
+      grievancesRaised: grievances.map((g) => ({ ticket: g.ticketNo, category: g.category, subject: g.subject, description: g.description, status: g.status, raised: ymd(g.createdAt), resolved: ymd(g.resolvedAt) })),
       leave: leave.map((l) => ({ type: l.leaveType?.name, from: ymd(l.startDate), to: ymd(l.endDate), days: l.totalDays, status: l.status, reason: l.reason })),
       attendanceLast2Years: attendance.map((a) => ({ date: ymd(a.date), in: a.checkInTime, out: a.checkOutTime, status: a.status })),
       ...(pay && { payslips: pay.map((p) => ({ from: ymd(p.payrollCycle.payPeriodStart), to: ymd(p.payrollCycle.payPeriodEnd), gross: Number(p.grossEarnings), deductions: Number(p.totalDeductions), net: Number(p.netPay), currency: p.currency })) }),

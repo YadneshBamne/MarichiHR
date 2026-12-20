@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import PageHeader from '../../components/ui/PageHeader'
 import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
+import { useReason, useConfirm } from '../../components/ui/useConfirm'
 import { useToast } from '../../components/ui/Toast'
 import { useReveal } from '../../lib/motion'
 import { Md, MD_HINT, AttachButton, AttachList, useFollows, NewSpace, Events, CommunitySettings, Engagement, type Att } from './CommunityExtras'
@@ -161,13 +162,28 @@ export function ThreadPage() {
     onSuccess: (_d, v) => { toast(v.path.endsWith('/comments') ? 'Replied' : v.path === '/forums/reports' ? 'Reported to HR' : 'Saved'); if (v.path.endsWith('/comments')) { setReply(''); setMentions([]); setReplyFiles([]) } refresh() },
     onError: (e) => toast(errMsg(e), 'error'),
   })
-  const report = (targetType: string, targetId: string) => { const reason = window.prompt('Why are you reporting this?'); if (reason && reason.trim().length >= 3) act.mutate({ path: '/forums/reports', body: { targetType, targetId, reason: reason.trim() } }) }
+  const { askReason, reasonDialog } = useReason()
+  const { ask, dialog } = useConfirm()
+  const [editing, setEditing] = useState<null | { kind: 'thread' | 'comment'; id: string; title?: string; body: string }>(null)
+  const within15 = (iso: string) => Date.now() - new Date(iso).getTime() < 15 * 60_000
+  const mutateOwn = useMutation({ mutationFn: ({ method, path, body }: { method: 'patch' | 'delete'; path: string; body?: object }) => (method === 'patch' ? api.patch(path, body) : api.delete(path)), onSuccess: (_d, v) => { toast(v.method === 'delete' ? 'Withdrawn' : 'Saved'); setEditing(null); refresh() }, onError: (e) => toast(errMsg(e), 'error') })
+  const report = (targetType: string, targetId: string) => askReason({ title: 'Report this to HR', label: 'Why are you reporting this?', confirm: 'Send report', min: 3 }, (reason) => act.mutate({ path: '/forums/reports', body: { targetType, targetId, reason } }))
+  const hide = (path: string) => askReason({ title: 'Hide this', label: 'Why hide it? The author sees this', confirm: 'Hide', optional: true }, (reason) => act.mutate({ path, body: { hidden: true, ...(reason && { reason }) } }))
   if (isLoading) return <div className="skeleton" style={{ height: 240, borderRadius: 22 }} />
   if (!t) return <section className="card" style={{ padding: 24 }}>Thread not found. <Link className="link" to="/community">Back</Link></section>
   const p = t.poll
   const [picked, setPicked] = [p?.mine ?? [], (ids: string[]) => act.mutate({ path: `/forums/threads/${id}/vote`, body: { optionIds: ids } })]
   return (
     <div ref={root}>
+      {reasonDialog}{dialog}
+      {editing && <Modal open onClose={() => setEditing(null)} title={editing.kind === 'thread' ? 'Edit your post' : 'Edit your reply'} width={560}>
+        <form onSubmit={(e) => { e.preventDefault(); mutateOwn.mutate({ method: 'patch', path: editing.kind === 'thread' ? `/forums/threads/${editing.id}` : `/forums/comments/${editing.id}`, body: { ...(editing.kind === 'thread' ? { title: editing.title } : {}), body: editing.body } }) }} style={{ display: 'grid', gap: 12 }}>
+          {editing.kind === 'thread' && <label className="field"><span>Title</span><input className="input" required minLength={3} maxLength={150} value={editing.title ?? ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></label>}
+          <label className="field"><span>Text</span><textarea className="input" required rows={6} style={{ height: 'auto', padding: 12 }} value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} /></label>
+          <span className="dim" style={{ fontSize: 12 }}>You can change it for 15 minutes after writing it.</span>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn btn-primary" disabled={mutateOwn.isPending}>Save</button></div>
+        </form>
+      </Modal>}
       <PageHeader title={t.title} sub={`${t.space} · ${t.author.name} · ${when(t.createdAt)}`} actions={<Link to="/community" className="btn btn-ghost btn-sm"><Icon name="chevronLeft" size={14} /> Community</Link>} />
       <div style={{ display: 'grid', gap: 'var(--gap)' }}>
         <section data-card className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
@@ -198,8 +214,12 @@ export function ThreadPage() {
             {t.canModerate ? <>
               <button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ path: `/forums/threads/${id}/moderate`, body: { pinned: !t.pinned } })}>{t.pinned ? 'Unpin' : 'Pin'}</button>
               <button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ path: `/forums/threads/${id}/moderate`, body: { locked: !t.locked } })}>{t.locked ? 'Unlock' : 'Lock'}</button>
-              <button className="btn btn-ghost btn-sm" onClick={() => { if (t.hidden) act.mutate({ path: `/forums/threads/${id}/moderate`, body: { hidden: false } }); else { const reason = window.prompt('Why hide it? The author sees this (optional)'); if (reason !== null) act.mutate({ path: `/forums/threads/${id}/moderate`, body: { hidden: true, ...(reason.trim() && { reason: reason.trim() }) } }) } }}>{t.hidden ? 'Show again' : 'Hide'}</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => { if (t.hidden) act.mutate({ path: `/forums/threads/${id}/moderate`, body: { hidden: false } }); else hide(`/forums/threads/${id}/moderate`) }}>{t.hidden ? 'Show again' : 'Hide'}</button>
             </> : !t.mine && <button className="btn btn-ghost btn-sm" onClick={() => report('thread', t.id)}>Report</button>}
+            {t.mine && within15(t.createdAt) && <>
+              <button className="btn btn-ghost btn-sm" onClick={() => setEditing({ kind: 'thread', id: t.id, title: t.title, body: t.body })}>Edit</button>
+              {!t.comments.length && <button className="btn btn-ghost btn-sm" onClick={() => ask({ title: 'Withdraw this post?', message: 'It disappears for everyone. You can only do this in the first 15 minutes, and only while nobody has replied.', confirm: 'Withdraw', danger: true }, () => mutateOwn.mutate({ method: 'delete', path: `/forums/threads/${t.id}` }))}>Withdraw</button>}
+            </>}
           </div>
         </section>
         <section data-card className="card" style={{ padding: 18, display: 'grid', gap: 12 }}>
@@ -209,8 +229,12 @@ export function ThreadPage() {
               <div className="dim" style={{ fontSize: 12 }}>{c.author.name} · {when(c.createdAt)}{c.hidden ? ' · hidden' : ''}</div>
               <Md text={c.body} size={14} />
               <AttachList files={c.attachments} />
-              {t.canModerate ? <button className="btn btn-ghost btn-sm" onClick={() => { if (c.hidden) act.mutate({ path: `/forums/comments/${c.id}/hide`, body: { hidden: false } }); else { const reason = window.prompt('Why hide it? The author sees this (optional)'); if (reason !== null) act.mutate({ path: `/forums/comments/${c.id}/hide`, body: { hidden: true, ...(reason.trim() && { reason: reason.trim() }) } }) } }}>{c.hidden ? 'Show again' : 'Hide'}</button>
+              {t.canModerate ? <button className="btn btn-ghost btn-sm" onClick={() => { if (c.hidden) act.mutate({ path: `/forums/comments/${c.id}/hide`, body: { hidden: false } }); else hide(`/forums/comments/${c.id}/hide`) }}>{c.hidden ? 'Show again' : 'Hide'}</button>
                 : !c.mine && <button className="btn btn-ghost btn-sm" onClick={() => report('comment', c.id)}>Report</button>}
+              {c.mine && !c.hidden && within15(c.createdAt) && <>
+                <button className="btn btn-ghost btn-sm" onClick={() => setEditing({ kind: 'comment', id: c.id, body: c.body })}>Edit</button>
+                <button className="btn btn-ghost btn-sm" onClick={() => ask({ title: 'Withdraw this reply?', message: 'It disappears for everyone. You can only do this in the first 15 minutes.', confirm: 'Withdraw', danger: true }, () => mutateOwn.mutate({ method: 'delete', path: `/forums/comments/${c.id}` }))}>Withdraw</button>
+              </>}
             </div>
           ))}
           {t.locked ? <p className="dim" style={{ fontSize: 13 }}>This thread is locked.</p> : (
@@ -230,6 +254,7 @@ export function ThreadPage() {
 }
 
 function Wall({ mod }: { mod: boolean }) {
+  const { askReason, reasonDialog } = useReason()
   const toast = useToast()
   const qc = useQueryClient()
   const { data: people = [] } = usePeople()
@@ -247,6 +272,7 @@ function Wall({ mod }: { mod: boolean }) {
   })
   return (
     <div style={{ display: 'grid', gap: 'var(--gap)' }}>
+      {reasonDialog}
       <section data-card className="card" style={{ padding: 18, display: 'grid', gap: 10 }}>
         <h3 style={{ fontSize: 16 }}>Thank someone</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
@@ -265,7 +291,7 @@ function Wall({ mod }: { mod: boolean }) {
               <p style={{ fontSize: 14 }}>{k.message}</p>
               <span className="dim" style={{ fontSize: 12 }}>from {k.from} · {when(k.createdAt)}{k.hidden ? ' · hidden' : ''}</span>
               {mod ? <button className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} onClick={() => act.mutate({ path: `/forums/kudos/${k.id}/hide`, body: { hidden: !k.hidden } })}>{k.hidden ? 'Show again' : 'Hide'}</button>
-                : !k.mine && <button className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} onClick={() => { const reason = window.prompt('Why are you reporting this?'); if (reason && reason.trim().length >= 3) act.mutate({ path: '/forums/reports', body: { targetType: 'kudos', targetId: k.id, reason: reason.trim() } }) }}>Report</button>}
+                : !k.mine && <button className="btn btn-ghost btn-sm" style={{ justifySelf: 'start' }} onClick={() => askReason({ title: 'Report this to HR', label: 'Why are you reporting this?', confirm: 'Send report', min: 3 }, (reason) => act.mutate({ path: '/forums/reports', body: { targetType: 'kudos', targetId: k.id, reason } }))}>Report</button>}
             </article>
           ))}
         </div>

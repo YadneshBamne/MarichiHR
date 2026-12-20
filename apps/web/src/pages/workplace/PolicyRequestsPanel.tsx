@@ -8,7 +8,7 @@ import { useToast } from '../../components/ui/Toast'
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const QS: Record<string, string> = { open: 'warn', answered: 'ok', closed: 'mute' }
-const XS: Record<string, string> = { pending: 'warn', approved: 'ok', rejected: 'danger', withdrawn: 'mute' }
+const XS: Record<string, string> = { pending: 'warn', approved: 'ok', rejected: 'danger', withdrawn: 'mute', expired: 'mute' }
 const usePolicies = () => useQuery({ queryKey: ['policies'], queryFn: async () => (await api.get('/policies')).data.data as { id: string; title: string }[] })
 
 export function PolicyQueries({ hr }: { hr: boolean }) {
@@ -102,7 +102,7 @@ export function PolicyExceptions({ hr }: { hr: boolean }) {
         {hr && <div className="chips" style={{ padding: 8 }}>{(['mine', 'all'] as const).map((s) => <button key={s} className={`chip${scope === s ? ' is-on' : ''}`} onClick={() => setScope(s)}>{s === 'all' ? 'Everyone' : 'Mine'}</button>)}</div>}
         {isLoading ? <div className="skeleton" style={{ height: 100, borderRadius: 14 }} /> : !data.length ? <p className="dim" style={{ padding: 14 }}>No exception requests.</p> : data.map((x) => (
           <div key={x.id} style={{ padding: 12, borderBottom: '1px solid var(--line)', display: 'grid', gap: 4 }}>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className={`pill ${XS[x.status]}`}>{x.status}</span><span className="pill mute">{x.policy}</span>{scope === 'all' && <span className="dim" style={{ fontSize: 12 }}>{x.employee}</span>}{x.startDate && <span className="dim" style={{ fontSize: 12 }}>{x.startDate} – {x.endDate ?? 'open'}</span>}</div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span className={`pill ${XS[x.status]}`}>{x.status === 'approved' ? (x.inForce ? 'in force' : 'approved') : x.status}</span><span className="pill mute">{x.policy}</span>{scope === 'all' && <span className="dim" style={{ fontSize: 12 }}>{x.employee}</span>}{x.startDate && <span className="dim" style={{ fontSize: 12 }}>{x.startDate} – {x.endDate ?? 'open'}</span>}</div>
             <strong style={{ fontWeight: 500 }}>{x.request}</strong>
             <span className="dim" style={{ fontSize: 13 }}>{x.reason}</span>
             {x.trail?.length > 0 && <span className="dim" style={{ fontSize: 12 }}>{x.trail.map((t: any) => `${t.waitingFor}: ${t.status}${t.by ? ` (${t.by})` : ''}`).join(' → ')}</span>}

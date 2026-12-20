@@ -63,7 +63,7 @@ export const SECTIONS: NavSection[] = [
     key: 'employees', label: 'People', icon: 'users', items: [
       { label: 'Employees', selfLabel: 'My team', path: '/employees', icon: 'users', roles: ROLE.DIRECTORY, keywords: 'directory staff people team' },
       { label: 'Org chart', path: '/org-chart', icon: 'compass', keywords: 'organisation hierarchy reporting lines tree managers departments' },
-      { label: 'Onboarding & requests', selfLabel: 'My requests', path: '/requests', icon: 'mail', keywords: 'onboarding joining details data request profile update documents new joiner' },
+      { label: 'Onboarding', selfLabel: 'My requests', path: '/requests', icon: 'mail', keywords: 'onboarding joining details data request profile update documents new joiner' },
       { label: 'Performance', selfLabel: 'My goals', path: '/performance', icon: 'target', feature: 'pms', keywords: 'appraisal goals kpi targets review rating okr' },
       { label: 'Appraisals', selfLabel: 'My appraisal', path: '/appraisals', icon: 'chart', feature: 'pmsAdvanced', keywords: 'review cycle 360 feedback calibration nine box 9-box competency rating improvement plan pip' },
       { label: 'Confirmations', path: '/confirmation', icon: 'check', roles: ['hr_admin', 'system_admin', 'manager'], feature: 'confirmation', keywords: 'probation confirm review extend permanent' },

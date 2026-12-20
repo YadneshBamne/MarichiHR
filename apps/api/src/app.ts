@@ -75,6 +75,8 @@ export function createApp() {
     app.use('/api/v1/connections', require('./modules/connections/connections.mongo.router').connectionsRouter)
     app.use('/api/v1/notification-settings', require('./modules/notifications/notification-settings.mongo.router').notificationSettingsRouter)
     app.use('/api/v1/helpdesk',require('./modules/helpdesk/helpdesk.mongo.router').helpdeskRouter)
+    // files on grievances and how long closed cases are kept (before the main grievances router, which owns /:id)
+    app.use('/api/v1/grievances', require('./modules/grievances/grievance-extras.mongo.router').grievanceExtrasRouter)
     app.use('/api/v1/alumni', require('./modules/alumni/alumni.mongo.router').alumniRouter)
     app.use('/api/v1/sso', require('./modules/auth/oidc.sso').ssoRouter)
     app.use('/api/v1/geomark', require('./modules/geomark/geomark.mongo.router').geomarkRouter)

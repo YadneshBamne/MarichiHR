@@ -149,6 +149,16 @@ export const JOBS: Record<string, { pattern: string; description: string; run: (
     description: 'Helpdesk: tickets resolved for 7 days close by themselves; a ticket past its response target is flagged and HR is told once (MongoDB API)',
     run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/helpdesk/helpdesk.mongo.router').helpdeskMaintenance(t) : 0),
   },
+  'grievance-retention': {
+    pattern: '40 3 * * *',
+    description: 'Grievances: cases closed longer ago than the company keeps them (7 years unless a System admin changed it) are deleted with their messages and files (MongoDB API)',
+    run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/grievances/grievance-extras.mongo.router').grievanceRetentionRun(t) : 0),
+  },
+  'policy-exception-expiry': {
+    pattern: '50 5 * * *',
+    description: 'Policies: an approved exception is flagged to the person and HR a week before it ends, and marked expired once it has (MongoDB API)',
+    run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/policies/policy-exceptions.mongo').policyExceptionRun(t) : 0),
+  },
   'statutory-due': {
     pattern: '30 6 * * *',
     description: 'Tax returns: reminds Payroll and Compliance three days before, on the day, and weekly once late, until each monthly return is recorded as filed (MongoDB API)',

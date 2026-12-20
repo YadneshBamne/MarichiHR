@@ -2,13 +2,21 @@ import { z } from 'zod'
 import { prisma } from '../../infrastructure/database/prisma'
 import { notify, userIdsWithRole, userIdOfEmployee } from '../../infrastructure/notifications/notify'
 import { AppError } from '../../shared/utils/AppError'
-import { AccessUser } from '../../shared/utils/access'
+import { AccessUser, hrScope } from '../../shared/utils/access'
 import { actOnApproval, approvalTrail, closeApproval, Level, startApproval } from '../approvals/approvals.service'
 
 // Policy queries (a question to HR, answered within QUERY_SLA_HOURS) and policy exceptions (a request to be treated
 // differently under a policy, decided up the approval chain: manager then HR unless HR set a chain).
 export const QUERY_SLA_HOURS = 72
-const isHR = (u: AccessUser) => u.roleIds.includes('hr_admin')
+// HR, and System admins (who publish policies), see and answer every question and exception; an HR business partner only for people in their departments
+const isHR = (u: AccessUser) => u.roleIds.includes('hr_admin') || u.roleIds.includes('system_admin')
+async function inMyScope(u: AccessUser, rows: any[], pick: (r: any) => Promise<string | null | undefined> | string | null | undefined) {
+  const scope = await hrScope(u)
+  if (!scope) return rows
+  const out: any[] = []
+  for (const r of rows) { const unit = await pick(r); if (unit && scope.has(unit)) out.push(r) }
+  return out
+}
 const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null)
 const ymdArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
@@ -43,7 +51,8 @@ export const policyRequestsService = {
     const [titles, users] = await Promise.all([policyTitles(u.tenantId, rows.map((r) => r.policyId)), prisma.user.findMany({ where: { id: { in: rows.flatMap((r) => [r.askedByUserId, r.answeredBy].filter(Boolean) as string[]) } }, select: { id: true, fullName: true } })])
     const nm = new Map(users.map((x) => [x.id, x.fullName]))
     const now = new Date()
-    return rows.map((r) => ({ ...r, policy: r.policyId ? titles.get(r.policyId) ?? null : null, askedBy: nm.get(r.askedByUserId) ?? null, answeredByName: r.answeredBy ? nm.get(r.answeredBy) ?? null : null, overdue: r.status === 'open' && r.dueAt < now }))
+    const seen = scope === 'all' ? await inMyScope(u, rows, async (r) => (await prisma.employee.findFirst({ where: { userId: r.askedByUserId, tenantId: u.tenantId }, select: { orgUnitId: true } }))?.orgUnitId) : rows
+    return seen.map((r) => ({ ...r, policy: r.policyId ? titles.get(r.policyId) ?? null : null, askedBy: nm.get(r.askedByUserId) ?? null, answeredByName: r.answeredBy ? nm.get(r.answeredBy) ?? null : null, overdue: r.status === 'open' && r.dueAt < now }))
   },
   async answer(u: AccessUser, id: string, answer: string, close: boolean) {
     const q = await prisma.policyQuery.findFirst({ where: { id, tenantId: u.tenantId } })
@@ -71,7 +80,9 @@ export const policyRequestsService = {
     const rows = await prisma.policyException.findMany({ where: { tenantId: u.tenantId, ...(scope === 'mine' && { employeeId: u.employeeId ?? '-' }) }, orderBy: { createdAt: 'desc' }, take: 300 })
     const [titles, emps] = await Promise.all([policyTitles(u.tenantId, rows.map((r) => r.policyId)), prisma.employee.findMany({ where: { id: { in: rows.map((r) => r.employeeId) } }, select: { id: true, firstName: true, lastName: true } })])
     const en = new Map(emps.map((e) => [e.id, `${e.firstName} ${e.lastName}`]))
-    return Promise.all(rows.map(async (r) => ({ ...r, startDate: ymd(r.startDate), endDate: ymd(r.endDate), policy: titles.get(r.policyId) ?? null, employee: en.get(r.employeeId) ?? null, trail: await approvalTrail(u.tenantId, 'policy_exception', r.id) })))
+    const seen = scope === 'all' ? await inMyScope(u, rows, async (r) => (await prisma.employee.findFirst({ where: { id: r.employeeId, tenantId: u.tenantId }, select: { orgUnitId: true } }))?.orgUnitId) : rows
+    const todayStart = new Date(); todayStart.setUTCHours(0, 0, 0, 0)
+    return Promise.all(seen.map(async (r: any) => ({ ...r, inForce: r.status === 'approved' && (!r.startDate || r.startDate <= todayStart) && (!r.endDate || r.endDate >= todayStart), startDate: ymd(r.startDate), endDate: ymd(r.endDate), policy: titles.get(r.policyId) ?? null, employee: en.get(r.employeeId) ?? null, trail: await approvalTrail(u.tenantId, 'policy_exception', r.id) })))
   },
   // Called by the Approvals module for each step
   async decide(u: AccessUser, id: string, approve: boolean, comments?: string, override = false) {

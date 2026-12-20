@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
 import PageHeader from '../../components/ui/PageHeader'
+import PersonPicker from '../../components/ui/PersonPicker'
 import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useReveal } from '../../lib/motion'
@@ -41,10 +42,10 @@ export default function GrievancesPage() {
 function Raise({ onRaised }: { onRaised: () => void }) {
   const toast = useToast()
   const qc = useQueryClient()
-  const [f, setF] = useState({ category: '', subject: '', description: '', severity: 'medium', anonymous: false })
+  const [f, setF] = useState({ category: '', subject: '', description: '', severity: 'medium', anonymous: false, aboutEmployeeId: '' })
   const [done, setDone] = useState<{ ticketNo: string; caseKey: string | null } | null>(null)
   const raise = useMutation({
-    mutationFn: async () => (await api.post('/grievances', f)).data.data,
+    mutationFn: async () => (await api.post('/grievances', { ...f, aboutEmployeeId: f.aboutEmployeeId || undefined })).data.data,
     onSuccess: (d) => { setDone({ ticketNo: d.ticketNo, caseKey: d.caseKey }); qc.invalidateQueries({ queryKey: ['grievances-mine'] }) },
     onError: (e) => toast(errMsg(e), 'error'),
   })
@@ -64,7 +65,7 @@ function Raise({ onRaised }: { onRaised: () => void }) {
         ) : <p>HR has been notified. You’ll get a notification when they reply or the status changes. Follow it under “My cases”.</p>}
         <div style={{ display: 'flex', gap: 8 }}>
           {!done.caseKey && <button className="btn btn-primary btn-sm" onClick={onRaised}>Go to my cases</button>}
-          <button className="btn btn-ghost btn-sm" onClick={() => { setDone(null); setF({ category: '', subject: '', description: '', severity: 'medium', anonymous: false }) }}>Raise another</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setDone(null); setF({ category: '', subject: '', description: '', severity: 'medium', aboutEmployeeId: '', anonymous: false }) }}>Raise another</button>
         </div>
       </section>
     )
@@ -86,6 +87,10 @@ function Raise({ onRaised }: { onRaised: () => void }) {
       </div>
       <label className="field"><span>Subject</span><input className="input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} maxLength={140} /></label>
       <label className="field"><span>What happened? Include dates, places and anyone involved.</span><textarea className="input" rows={8} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} style={{ height: 'auto', padding: 12 }} maxLength={10000} /></label>
+      <div className="field"><span>Is it about one person? (optional)</span>
+        <PersonPicker value={f.aboutEmployeeId} onChange={(id) => setF({ ...f, aboutEmployeeId: id })} placeholder="Search by name or code" />
+        <span className="dim" style={{ fontSize: 12 }}>If you name them, they can never see this case, even if they work in HR. Only the HR admins who handle it see who it is about.</span>
+      </div>
       <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13, background: 'var(--well)', padding: 12, borderRadius: 14 }}>
         <input type="checkbox" checked={f.anonymous} onChange={(e) => setF({ ...f, anonymous: e.target.checked })} style={{ marginTop: 3 }} />
         <span><strong>Raise it anonymously.</strong> Your name isn’t stored anywhere, not even for HR. You’ll get a case key to follow up instead. HR may find it harder to investigate without being able to talk to you.</span>
@@ -124,7 +129,9 @@ function AnonymousCase() {
         <label className="field" style={{ flex: '1 1 260px' }}><span>Case key</span><input className="input" value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} placeholder="XXXXXXXX-XXXXXXXX-XXXXXXXX" autoComplete="off" spellCheck={false} /></label>
         <button className="btn btn-primary" disabled={look.isPending || key.trim().length < 10} onClick={() => look.mutate(key)}>Open case</button>
       </section>
-      {c && <RaiserCase c={c} onReply={(b) => reply.mutate(b)} sending={reply.isPending} />}
+      {c && <RaiserCase c={c} onReply={(b) => reply.mutate(b)} sending={reply.isPending}
+        upload={async (f) => { const fd = new FormData(); fd.append('caseKey', key); fd.append('file', f); await api.post('/grievances/anonymous/attachments', fd, { headers: { 'Content-Type': 'multipart/form-data' } }); look.mutate(key) }}
+        open={async (aid) => { const r = (await api.post('/grievances/anonymous/attachments/url', { caseKey: key, attachmentId: aid })).data.data; window.open(r.url, '_blank', 'noopener') }} />}
     </div>
   )
 }
@@ -140,12 +147,35 @@ export function MyCasePage() {
   return (
     <div ref={root}>
       <PageHeader title={`Case ${c.ticketNo}`} sub={c.subject} actions={<Link to="/grievances" className="btn btn-ghost btn-sm"><Icon name="chevronLeft" size={14} /> Grievances</Link>} />
-      <RaiserCase c={c} onReply={(b) => reply.mutate(b)} sending={reply.isPending} />
+      <RaiserCase c={c} onReply={(b) => reply.mutate(b)} sending={reply.isPending}
+        upload={async (f) => { const fd = new FormData(); fd.append('file', f); await api.post(`/grievances/${id}/attachments`, fd, { headers: { 'Content-Type': 'multipart/form-data' } }); refetch() }}
+        open={async (aid) => { const r = (await api.get(`/grievances/${id}/attachments/${aid}`)).data.data; window.open(r.url, '_blank', 'noopener') }} />
     </div>
   )
 }
 
-function RaiserCase({ c, onReply, sending }: { c: any; onReply: (b: string) => void; sending: boolean }) {
+// Files on a case (photos or PDFs, up to 5 MB, 5 a case). The raiser adds them; HR opens them.
+function CaseFiles({ files, canAdd, upload, open, hint }: { files: any[]; canAdd: boolean; upload?: (f: File) => Promise<unknown>; open: (id: string) => Promise<void>; hint?: string }) {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  if (!files.length && !(canAdd && upload)) return null
+  return (
+    <div className="well" style={{ padding: 12, display: 'grid', gap: 8 }}>
+      <strong style={{ fontSize: 14 }}>Files</strong>
+      {files.map((a) => <button key={a.id} className="link" style={{ textAlign: 'left' }} onClick={() => open(a.id).catch((e) => toast(errMsg(e), 'error'))}>{a.name} <span className="dim">({Math.max(1, Math.round(a.size / 1024))} KB)</span></button>)}
+      {canAdd && upload && files.length < 5 && (
+        <div style={{ display: 'grid', gap: 4 }}>
+          <label className="btn btn-ghost btn-sm" style={{ justifySelf: 'start', cursor: busy ? 'wait' : 'pointer' }}>{busy ? 'Uploading…' : 'Add a photo or PDF'}
+            <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden disabled={busy} onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (!f) return; setBusy(true); try { await upload(f); toast('File added') } catch (er) { toast(errMsg(er), 'error') } finally { setBusy(false) } }} />
+          </label>
+          {hint && <span className="dim" style={{ fontSize: 12 }}>{hint}</span>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function RaiserCase({ c, onReply, sending, upload, open }: { c: any; onReply: (b: string) => void; sending: boolean; upload: (f: File) => Promise<unknown>; open: (id: string) => Promise<void> }) {
   const [msg, setMsg] = useState('')
   return (
     <section data-card className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
@@ -154,6 +184,7 @@ function RaiserCase({ c, onReply, sending }: { c: any; onReply: (b: string) => v
       </div>
       <div><h2 style={{ fontSize: 20 }}>{c.subject}</h2><p style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{c.description}</p></div>
       {c.resolution && <div className="well" style={{ padding: 12 }}><strong>Outcome:</strong> {c.resolution}</div>}
+      <CaseFiles files={c.attachments ?? []} canAdd={c.status !== 'closed'} upload={upload} open={open} hint={c.anonymous ? 'A photo can carry details about you or your phone. For an anonymous case a PDF is safer.' : undefined} />
       <Thread messages={c.messages.map((m: any) => ({ ...m, mine: m.from === 'you' }))} />
       {c.status !== 'closed' && (
         <div style={{ display: 'grid', gap: 8 }}>
@@ -180,6 +211,21 @@ function Thread({ messages }: { messages: { id: string; from: string; body: stri
 }
 
 // ─── HR ───────────────────────────────────────────────────────────────────────
+function RetentionNote() {
+  const toast = useToast()
+  const { hasRole } = useAuth()
+  const { data, refetch } = useQuery({ queryKey: ['grievance-retention'], queryFn: async () => (await api.get('/grievances/settings')).data.data as { retentionYears: number; default: number } })
+  const [v, setV] = useState('')
+  if (!data) return null
+  const sys = hasRole('system_admin')
+  return (
+    <p className="dim" style={{ fontSize: 12, padding: '0 8px 8px', margin: 0, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      Closed cases are deleted for good {data.retentionYears} year{data.retentionYears === 1 ? '' : 's'} after they were closed, with their messages and files.
+      {sys && <><input className="input" type="number" min={1} max={15} style={{ width: 70, height: 30 }} value={v} placeholder={String(data.retentionYears)} onChange={(e) => setV(e.target.value)} aria-label="Years to keep closed cases" /><button className="btn btn-ghost btn-sm" disabled={!v || Number(v) < 1 || Number(v) > 15} onClick={async () => { try { await api.put('/grievances/settings', { retentionYears: Number(v) }); setV(''); refetch(); toast('Saved') } catch (e) { toast(errMsg(e), 'error') } }}>Change</button></>}
+    </p>
+  )
+}
+
 function Queue() {
   const navigate = useNavigate()
   const [status, setStatus] = useState('active')
@@ -189,6 +235,7 @@ function Queue() {
       <div style={{ display: 'flex', gap: 6, padding: 8, flexWrap: 'wrap' }}>
         {[['active', 'Open & in review'], ['resolved', 'Resolved'], ['closed', 'Closed'], ['all', 'All']].map(([k, l]) => <button key={k} className={`chip`} aria-pressed={status === k} onClick={() => setStatus(k)} style={status === k ? { background: 'var(--night)', color: 'var(--night-ink)' } : undefined}>{l}</button>)}
       </div>
+      <RetentionNote />
       {isLoading ? <div className="skeleton" style={{ height: 120, borderRadius: 14, margin: 8 }} /> : !data.length ? <p className="dim" style={{ padding: 16 }}>No cases here.</p> : (
         <table className="tbl" style={{ width: '100%', minWidth: 720 }}>
           <thead><tr><th>Case</th><th>Severity</th><th>Status</th><th>Raised by</th><th>Handler</th><th>Due</th></tr></thead>
@@ -218,7 +265,7 @@ export function HandlerCasePage() {
   const { data: handlers = [] } = useQuery({ queryKey: ['grievance-handlers'], queryFn: async () => (await api.get('/grievances/handlers')).data.data as { id: string; fullName: string }[] })
   const [msg, setMsg] = useState('')
   const [internal, setInternal] = useState(false)
-  const [edit, setEdit] = useState<{ status?: string; severity?: string; assignedToUserId?: string | null; resolution?: string }>({})
+  const [edit, setEdit] = useState<{ status?: string; severity?: string; assignedToUserId?: string | null; resolution?: string; reopenReason?: string }>({})
   const done = () => { refetch(); qc.invalidateQueries({ queryKey: ['grievances'] }) }
   const reply = useMutation({ mutationFn: () => api.post(`/grievances/${id}/messages`, { body: msg.trim(), internal }), onSuccess: () => { setMsg(''); toast(internal ? 'Note added' : 'Reply sent'); done() }, onError: (e) => toast(errMsg(e), 'error') })
   const save = useMutation({ mutationFn: () => api.patch(`/grievances/${id}`, edit), onSuccess: () => { setEdit({}); toast('Case updated'); done() }, onError: (e) => toast(errMsg(e), 'error') })
@@ -233,10 +280,11 @@ export function HandlerCasePage() {
         <section data-card className="card span-8" style={{ padding: 22, display: 'grid', gap: 14 }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <Pill map={STATUS} k={c.status} /><Pill map={SEVERITY} k={c.severity} /><span className="pill mute">{c.category}</span>
-            {c.anonymous ? <span className="pill night">Anonymous</span> : <span className="pill mute" style={{ textTransform: 'none' }}>Raised by {c.raisedBy}</span>}
+            {c.anonymous ? <span className="pill night">Anonymous</span> : <span className="pill mute" style={{ textTransform: 'none' }}>Raised by {c.raisedBy}</span>}{c.aboutName && <span className="pill warn" style={{ textTransform: 'none' }}>About {c.aboutName}</span>}
             <span className="dim" style={{ fontSize: 12 }}>{when(c.createdAt)} · due {new Date(c.dueAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>
           </div>
           <p style={{ whiteSpace: 'pre-wrap' }}>{c.description}</p>
+          <CaseFiles files={c.attachments ?? []} canAdd={false} open={async (aid) => { const r = (await api.get(`/grievances/${id}/attachments/${aid}`)).data.data; window.open(r.url, '_blank', 'noopener') }} />
           <Thread messages={c.messages.map((m: any) => ({ ...m, mine: m.role === 'handler' }))} />
           <div style={{ display: 'grid', gap: 8 }}>
             <textarea className="input" rows={3} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder={internal ? 'Internal note (only HR sees it)…' : c.anonymous ? 'Reply to the anonymous raiser…' : 'Reply to the raiser…'} style={{ height: 'auto', padding: 12, background: internal ? 'var(--honey-2)' : undefined }} maxLength={5000} />
@@ -249,10 +297,11 @@ export function HandlerCasePage() {
         <aside data-card className="card span-4" style={{ padding: 18, display: 'grid', gap: 10, alignContent: 'start' }}>
           <h3 style={{ fontSize: 16 }}>Handle the case</h3>
           <label className="field"><span>Status</span><select className="input" value={v.status} onChange={(e) => setEdit({ ...edit, status: e.target.value })}>{Object.entries(STATUS).map(([k, [, l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          {['resolved', 'closed'].includes(c.status) && ['open', 'in_review'].includes(v.status) && <label className="field"><span>Why are you reopening it?</span><input className="input" value={edit.reopenReason ?? ''} onChange={(e) => setEdit({ ...edit, reopenReason: e.target.value })} maxLength={1000} /></label>}
           <label className="field"><span>Severity</span><select className="input" value={v.severity} onChange={(e) => setEdit({ ...edit, severity: e.target.value })}>{Object.entries(SEVERITY).map(([k, [, l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
           <label className="field"><span>Handler</span><select className="input" value={v.assignedToUserId ?? ''} onChange={(e) => setEdit({ ...edit, assignedToUserId: e.target.value || null })}><option value="">Unassigned</option>{handlers.map((h) => <option key={h.id} value={h.id}>{h.fullName}</option>)}</select></label>
           <label className="field"><span>Resolution (shown to the raiser)</span><textarea className="input" rows={4} value={v.resolution} onChange={(e) => setEdit({ ...edit, resolution: e.target.value })} style={{ height: 'auto', padding: 10 }} maxLength={5000} /></label>
-          <button className="btn btn-primary btn-sm" disabled={save.isPending || !Object.keys(edit).length} onClick={() => save.mutate()}>Save changes</button>
+          <button className="btn btn-primary btn-sm" disabled={save.isPending || !Object.keys(edit).length || (['resolved', 'closed'].includes(c.status) && ['open', 'in_review'].includes(v.status) && (edit.reopenReason ?? '').trim().length < 5)} onClick={() => save.mutate()}>Save changes</button>
         </aside>
       </div>
     </div>

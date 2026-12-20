@@ -31,6 +31,13 @@ async function assertDayOpen(tenantId: string, employeeId: string, date: Date, r
   if (rec?.isLocked || cycle || (await manualLockCovers(tenantId, date))) throw new AppError(DAY_LOCKED, 400, 'DAY_LOCKED')
 }
 
+// Is this date inside a period locked for payroll (a cycle with attendance locked, HR's manual lock, or a locked record)? Used before holidays change.
+export async function dayLockedForPayroll(tenantId: string, date: Date) {
+  if (await prisma.payrollCycle.findFirst({ where: { tenantId, attendanceLockedAt: { not: null }, payPeriodStart: { lte: date }, payPeriodEnd: { gte: date } }, select: { id: true } })) return true
+  if (await manualLockCovers(tenantId, date)) return true
+  return !!(await prisma.attendanceRecord.findFirst({ where: { date, isLocked: true, employee: { tenantId } }, select: { id: true } }))
+}
+
 // MongoDB API: the range HR locks by hand is remembered, so days with no record in it are protected too (the record lock alone cannot cover them).
 // Nothing happens on the Postgres API or if the lookup fails. HR can still correct a locked day with an override.
 const lockPeriods = () => (require('mongoose') as typeof import('mongoose')).connection.collection('attendance_lock_periods')

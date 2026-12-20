@@ -40,7 +40,7 @@ export const EVENT_HANDLERS: Record<string, Handler[]> = {
     async (e) => {
       const g = await prisma.grievance.findFirst({ where: { id: e.payload.grievanceId, tenantId: e.tenantId } })
       if (!g) return
-      await notify({ tenantId: e.tenantId, userIds: await hr(e.tenantId), type: 'grievance.raised', title: `New grievance ${g.ticketNo}`, body: `${g.category} · ${g.severity} severity${g.anonymous ? ' · anonymous' : ''}`, link: `/grievances/${g.id}`, entityType: 'grievance', entityId: g.id, eventId: e.id })
+      await notify({ tenantId: e.tenantId, userIds: await (await import('../../modules/grievances/grievances.service')).handlersFor(e.tenantId, g), type: 'grievance.raised', title: `New grievance ${g.ticketNo}`, body: `${g.category} · ${g.severity} severity${g.anonymous ? ' · anonymous' : ''}`, link: `/grievances/${g.id}`, entityType: 'grievance', entityId: g.id, eventId: e.id })
     },
   ],
   // A new policy version: everyone in its audience (asked to accept when the policy requires it)

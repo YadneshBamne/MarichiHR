@@ -61,6 +61,7 @@ optionalHolidaysRouter.get('/', validate(z.object({ query: z.object({ year: z.co
 optionalHolidaysRouter.put('/calendars/:id/quota', requireRoles(...ADMINS), validate(z.object({ params: idp, body: z.object({ quota: z.number().int().min(0).max(30) }).strict() })), asyncHandler(async (req, res) => {
   const r = await col('holiday_calendars').updateOne({ _id: String(req.params.id), tenantId: req.user!.tenantId, active: true } as any, { $set: { optionalQuota: req.body.quota } })
   if (!r.matchedCount) throw new AppError('Holiday calendar not found', 404)
+  // lowering the quota keeps the picks people already hold (they only cannot add more)
   await audit(req, 'OPTIONAL_HOLIDAY_QUOTA_SET', String(req.params.id), { quota: req.body.quota })
   res.json({ success: true, data: { quota: req.body.quota } })
 }))
@@ -101,8 +102,12 @@ optionalHolidaysRouter.post('/picks', validate(z.object({ body: z.object({ holid
 optionalHolidaysRouter.delete('/picks/:id', validate(z.object({ params: idp })), asyncHandler(async (req, res) => {
   const { tenantId } = req.user!
   const employeeId = me(req)
-  const { h } = await holidayOf(tenantId, String(req.params.id))
-  if (ymd(h.date) <= ymd(await businessToday(tenantId))) throw new AppError('Picks close the day before the holiday', 400)
+  const hol: any = await col('holidays').findOne({ _id: String(req.params.id) } as any)
+  const hcal: any = hol && (await col('holiday_calendars').findOne({ _id: hol.calendarId, tenantId } as any))
+  if (!hol || !hcal) throw new AppError('Optional holiday not found', 404)
+  const h = hol
+  const stale = !hol.active || !hol.isOptional // the holiday changed after the pick: the person can always let it go
+  if (!stale && ymd(h.date) <= ymd(await businessToday(tenantId))) throw new AppError('Picks close the day before the holiday', 400)
   const r = await col('optional_holiday_picks').deleteOne({ tenantId, employeeId, holidayId: h._id } as any)
   if (r.deletedCount) await audit(req, 'OPTIONAL_HOLIDAY_UNPICKED', h._id, { name: h.name, date: ymd(h.date) })
   res.json({ success: true, data: { picked: false } })
