@@ -11,6 +11,7 @@ import { money, fmtDate } from '../../lib/format'
 import SmartInvoicePanel from './SmartInvoicePanel'
 import ReceiptLinks from './ReceiptLinks'
 import WaitingForPayroll from './WaitingForPayroll'
+import ClaimRules from './ClaimRules'
 
 type Tab = 'mine' | 'requests' | 'approvals' | 'finance'
 
@@ -53,7 +54,7 @@ export default function ExpensesPage() {
       {tab === 'mine' && <MyClaims />}
       {tab === 'requests' && <RequestsPanel />}
       {tab === 'approvals' && canApprove && <Queue claims={pending} mode="manager" userId={user?.id} employeeId={user?.employee?.id} />}
-      {tab === 'finance' && canFinance && <><Queue claims={awaiting} mode="finance" userId={user?.id} employeeId={user?.employee?.id} /><WaitingForPayroll /><SmartInvoicePanel /></>}
+      {tab === 'finance' && canFinance && <><Queue claims={awaiting} mode="finance" userId={user?.id} employeeId={user?.employee?.id} /><WaitingForPayroll /><ClaimRules /><SmartInvoicePanel /></>}
 
       <NewClaimModal open={showNew} onClose={() => setShowNew(false)} />
     </div>

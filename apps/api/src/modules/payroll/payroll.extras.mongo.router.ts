@@ -7,6 +7,7 @@ import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { AppError } from '../../shared/utils/AppError'
 import { tenantModules } from '../../middleware/module.middleware.mongo'
 import { Employee, EmployeeContract, OrgUnit, Payslip, PayrollCycle, Tenant, AuditLog } from '../../infrastructure/mongo/mongo'
+import { decryptField } from '../../shared/utils/crypto'
 import { payrollPrefs, payrollService } from './payroll.mongo'
 import { renderPayslipHtml, normalizeTemplate } from './payslip.pdf'
 
@@ -32,9 +33,13 @@ payrollExtrasRouter.get('/settings', asyncHandler(async (req, res) => {
   const p = await payrollPrefs(req.user!.tenantId)
   ok(res, { ...p, canChangeApprovals: has(req, 'system_admin'), payrollAdmins: await mongoose.connection.collection('users').countDocuments({ tenantId: req.user!.tenantId, active: true, 'userRoles.roleName': 'payroll_admin' } as any) })
 }))
-payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ changeLimitPct: z.number().min(1).max(100).optional(), approvals: z.enum(['one', 'two']).optional() }).strict() })), asyncHandler(async (req, res) => {
+payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ changeLimitPct: z.number().min(1).max(100).optional(), approvals: z.enum(['one', 'two']).optional(), blockFinalise: z.boolean().optional() }).strict() })), asyncHandler(async (req, res) => {
   const { tenantId, userId } = req.user!
-  const { changeLimitPct, approvals } = req.body
+  const { changeLimitPct, approvals, blockFinalise } = req.body
+  if (blockFinalise !== undefined) {
+    if (!has(req, 'payroll_admin', 'system_admin')) throw new AppError('Only a Payroll admin or System admin can change this', 403)
+    await Tenant.updateOne({ _id: tenantId }, { $set: { payrollBlockFinalise: blockFinalise } })
+  }
   if (changeLimitPct !== undefined) {
     if (!has(req, 'payroll_admin', 'system_admin')) throw new AppError('Only a Payroll admin or System admin can change this', 403)
     await Tenant.updateOne({ _id: tenantId }, { $set: { payrollChangeLimitPct: changeLimitPct } })
@@ -45,7 +50,7 @@ payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ change
     if (open) throw new AppError('Finish or reopen the payroll runs that are in progress first, then change this', 409)
     await Tenant.updateOne({ _id: tenantId }, { $set: { payrollApprovals: approvals } })
   }
-  await AuditLog.create({ tenantId, userId, action: 'PAYROLL_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, newValue: { changeLimitPct, approvals } })
+  await AuditLog.create({ tenantId, userId, action: 'PAYROLL_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, newValue: { changeLimitPct, approvals, blockFinalise } })
   ok(res, await payrollPrefs(tenantId))
 }))
 
@@ -112,6 +117,31 @@ payrollExtrasRouter.get('/cycles/:id/precheck', validate(z.object({ params: idp 
     add('bank', 'Bank details are in', noBank.length ? `${noBank.length} people have no bank details. They are paid in the run, but the bank file leaves them out.` : 'Everyone has bank details.', 'check', noBank.length, pick(noBank), { label: 'Open the people list', path: '/employees' })
     const unverified = paid.filter((e) => e.bankName && e.bankAccountNo && !e.bankVerified)
     add('bank_verified', 'Bank details are checked', unverified.length ? `${unverified.length} people have bank details that a second person has not checked yet. The bank file leaves them out until then.` : 'All bank details have been checked.', 'check', unverified.length, pick(unverified), { label: 'Open the people list', path: '/employees' })
+    // Bank details changed since the last finalised payroll: a changed account is the usual way pay is diverted, so ask for a second look
+    const lastDone: any = await PayrollCycle.findOne({ tenantId, status: { $in: ['disbursed', 'locked'] }, _id: { $ne: c._id } }).sort({ disbursedAt: -1 }).select('disbursedAt').lean()
+    const since = lastDone?.disbursedAt ? new Date(lastDone.disbursedAt) : new Date(Date.now() - 35 * 86400000)
+    const changes: any[] = await col('audit_logs').find({ tenantId, action: 'BANK_DETAILS_UPDATED', entityId: { $in: paid.map((e) => e._id) }, createdAt: { $gt: since } } as any).project({ entityId: 1, createdAt: 1 }).toArray()
+    const changedAt = new Map<string, Date>(changes.map((x) => [String(x.entityId), x.createdAt]))
+    const changed = paid.filter((e) => changedAt.has(e._id))
+    add('bank_changed', 'Bank details changed since the last payroll', changed.length ? `${changed.length} ${changed.length === 1 ? 'person has' : 'people have'} new bank details since the last payroll. Check each change is genuine before you pay: a changed account is the usual way pay is stolen.` : 'No bank details were changed since the last payroll.', 'check', changed.length, pick(changed, (e) => `Changed ${dstr(changedAt.get(e._id)!)}`))
+    // Two people on one account (could be a couple, could be a made-up employee)
+    const byAcct = new Map<string, any[]>()
+    for (const e of paid) { if (!e.bankAccountNo) continue; let n = ''; try { n = decryptField(e.bankAccountNo) } catch { continue } const k = (e.bankName || '') + '|' + n; byAcct.set(k, [...(byAcct.get(k) ?? []), e]) }
+    const sharedWith = new Map<string, string>()
+    for (const g of byAcct.values()) if (g.length > 1) for (const e of g) sharedWith.set(e._id, g.filter((x) => x._id !== e._id).map(nameOf).join(', '))
+    const shared = paid.filter((e) => sharedWith.has(e._id))
+    add('bank_shared', 'Two people on one bank account', shared.length ? `${shared.length} people share a bank account with a colleague. That is fine for a couple, but check none of them is a made-up employee.` : 'Nobody shares a bank account.', 'check', shared.length, pick(shared, (e) => `Same account as ${sharedWith.get(e._id)}`))
+    // Zambia: the numbers the authorities ask for
+    const tn: any = await Tenant.findById(tenantId).select('primaryCountry employerNumbers legalName name').lean()
+    if (tn?.primaryCountry === 'ZM') {
+      const idRows: any[] = await col('employee_identities').find({ tenantId, employeeId: { $in: paid.map((e) => e._id) } } as any).project({ employeeId: 1, documentType: 1 }).toArray()
+      const hasId = (id: string, re: RegExp) => idRows.some((r) => r.employeeId === id && re.test(String(r.documentType)))
+      const noNrc = paid.filter((e) => !hasId(e._id, /nrc|national/i)), noSsn = paid.filter((e) => !hasId(e._id, /napsa|ssn|social/i))
+      const lacking = paid.filter((e) => noNrc.includes(e) || noSsn.includes(e))
+      add('ids', 'NRC and NAPSA numbers', lacking.length ? `${noNrc.length} people have no NRC number and ${noSsn.length} have no NAPSA number. They are still paid, but the NAPSA and ZRA returns will have gaps for them.` : 'Everyone has an NRC and a NAPSA number.', 'check', lacking.length, pick(lacking, (e) => [noNrc.includes(e) ? 'no NRC' : '', noSsn.includes(e) ? 'no NAPSA number' : ''].filter(Boolean).join(', ')))
+      const en = tn.employerNumbers ?? {}, missing = [!en.tpin && 'TPIN', !en.napsa && 'NAPSA employer number', !en.nhima && 'NHIMA employer number'].filter(Boolean) as string[]
+      add('employer', 'Your company numbers', missing.length ? `Missing: ${missing.join(', ')}. They are printed on the statutory returns.` : 'TPIN, NAPSA and NHIMA numbers are on file.', 'check', missing.length, [], { label: 'Add them in Settings, Payroll', path: '/settings/payroll' })
+    }
     const joiners = paid.filter((e) => e.hireDate && e.hireDate >= c.payPeriodStart && e.hireDate <= c.payPeriodEnd)
     add('joiners', 'New people this period', 'They are paid for the days they worked.', 'info', joiners.length, pick(joiners, (e) => `Started ${dstr(e.hireDate)}`))
     const exits: any[] = await col('employee_exits').find({ tenantId, status: { $ne: 'cancelled' }, lastWorkingDate: { $lte: c.payPeriodEnd }, employeeId: { $in: ids } } as any).toArray()
@@ -240,15 +270,17 @@ payrollExtrasRouter.get('/cycles/:id/people', validate(z.object({ params: idp, q
 }))
 
 // ─── "I have paid this at the bank" ───
-payrollExtrasRouter.post('/cycles/:id/mark-paid', validate(z.object({ params: idp, body: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).optional() }).strict() })), asyncHandler(async (req, res) => {
+payrollExtrasRouter.post('/cycles/:id/mark-paid', validate(z.object({ params: idp, body: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), note: z.string().trim().max(200).optional(), amount: z.number().positive().max(1_000_000_000).optional() }).strict() })), asyncHandler(async (req, res) => {
   const c = await cycleOf(req)
   if (!has(req, 'payroll_admin')) throw new AppError('Only a Payroll admin can record that the money was paid', 403)
   if (!['disbursed', 'locked'].includes(c.status)) throw new AppError('Finalise the payroll first, then record the payment', 400)
   if (c.paidAt) throw new AppError('The payment is already recorded', 409)
   const when = new Date(`${req.body.date}T00:00:00.000Z`)
   if (when.getTime() > Date.now() + 86400000) throw new AppError('The payment date cannot be in the future', 400)
-  const r = await PayrollCycle.updateOne({ _id: c._id, tenantId: c.tenantId, paidAt: { $in: [null, undefined] } }, { $set: { paidAt: when, paidBy: req.user!.userId, paidNote: req.body.note ?? null } })
+  const r = await PayrollCycle.updateOne({ _id: c._id, tenantId: c.tenantId, paidAt: { $in: [null, undefined] } }, { $set: { paidAt: when, paidBy: req.user!.userId, paidNote: req.body.note ?? null, paidAmount: req.body.amount ?? null } })
   if (!r.modifiedCount) throw new AppError('The payment is already recorded', 409)
-  await AuditLog.create({ tenantId: c.tenantId, userId: req.user!.userId, action: 'PAYROLL_MARKED_PAID', entityType: 'payroll_cycle', entityId: c._id, newValue: { date: req.body.date, note: req.body.note } })
-  ok(res, { paidAt: when })
+  await AuditLog.create({ tenantId: c.tenantId, userId: req.user!.userId, action: 'PAYROLL_MARKED_PAID', entityType: 'payroll_cycle', entityId: c._id, newValue: { date: req.body.date, note: req.body.note, amount: req.body.amount } })
+  const agg: any[] = await Payslip.aggregate([{ $match: { payrollCycleId: c._id } }, { $group: { _id: null, net: { $sum: '$netPay' } } }])
+  const expected = n2(Number(agg[0]?.net ?? 0)), diff = req.body.amount === undefined ? null : n2(req.body.amount - expected)
+  ok(res, { paidAt: when, expected, paid: req.body.amount ?? null, difference: diff, matches: diff === null ? null : Math.abs(diff) < 0.01 })
 }))

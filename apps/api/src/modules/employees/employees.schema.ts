@@ -147,6 +147,16 @@ export const ListQuerySchema = z.object({
   }),
 })
 
+// What the second person compared the bank details with when verifying (recorded; the document itself is optional)
+export const BANK_CHECKS = ['bank_letter', 'statement', 'cheque', 'bank_confirmation', 'other'] as const
+export const VerifyBankSchema = z.object({
+  params: z.object({ id: z.string().uuid() }),
+  body: z.object({ checkedAgainst: z.enum(BANK_CHECKS).optional(), note: z.string().trim().max(200).optional() }).strict().optional(),
+})
+export const VerifyAllBanksSchema = z.object({
+  body: z.object({ checkedAgainst: z.enum(BANK_CHECKS).optional(), note: z.string().trim().max(200).optional() }).strict().optional(),
+})
+
 export const BankDetailsSchema = z.object({
   params: z.object({ id: z.string().uuid() }),
   body: z.object({

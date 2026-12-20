@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../../lib/api'
 import { useCycle, useCycleAction, usePrecheck, useReview } from '../../lib/hooks/usePayroll'
 import { useVerifyAllBanks } from '../../lib/hooks/useEmployees'
+import BankCheckModal from '../employees/BankCheckModal'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
@@ -42,11 +43,12 @@ export default function CycleDetailPage() {
   const [showAdj, setShowAdj] = useState(false)
   const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10))
   const [payNote, setPayNote] = useState('')
+  const [payAmount, setPayAmount] = useState('')
   const status = cycle?.status
   useEffect(() => { if (status === 'review') setTab('look') }, [status])
   useEffect(() => { setTicked(false) }, [status, cycle?.runReport?.at])
   const markPaid = useMutation({
-    mutationFn: async () => (await api.post(`/payroll/cycles/${id}/mark-paid`, { date: payDate, ...(payNote.trim() && { note: payNote.trim() }) })).data.data,
+    mutationFn: async () => (await api.post(`/payroll/cycles/${id}/mark-paid`, { date: payDate, ...(payNote.trim() && { note: payNote.trim() }), ...(Number(payAmount) > 0 && { amount: Number(payAmount) }) })).data.data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['payroll-cycle', id] }), onError: (e) => setError(errOf(e)),
   })
 
@@ -70,7 +72,8 @@ export default function CycleDetailPage() {
   // Anyone whose bank details are missing or not yet checked will be left out of the bank file: say so before it is too late
   const lackBank = precheck.data?.items.find((i: any) => i.key === 'bank')?.count ?? 0
   const lackCheck = precheck.data?.items.find((i: any) => i.key === 'bank_verified')?.count ?? 0
-  const bankWarning = lackBank + lackCheck > 0 ? ' WARNING: ' + [lackBank ? lackBank + ' people have no bank details' : '', lackCheck ? lackCheck + ' people have bank details that nobody has checked yet' : ''].filter(Boolean).join(' and ') + '. They will be left out of the bank file, so you would have to pay them another way. Cancel and sort this out first if you can.' : ''
+  const lackChanged = precheck.data?.items.find((i: any) => i.key === 'bank_changed')?.count ?? 0
+  const bankWarning = lackBank + lackCheck > 0 ? ' WARNING: ' + [lackBank ? lackBank + ' people have no bank details' : '', lackCheck ? lackCheck + ' people have bank details that nobody has checked yet' : ''].filter(Boolean).join(' and ') + '. They will be left out of the bank file, so you would have to pay them another way. Cancel and sort this out first if you can.' + (lackChanged ? ' Also, ' + lackChanged + ' people changed their bank details since the last payroll: make sure those changes are genuine.' : '') : lackChanged ? ' NOTE: ' + lackChanged + ' people changed their bank details since the last payroll. Make sure those changes are genuine.' : ''
   const ask = (act: string, title: string, body: string, button: string) => setConfirm({ action: act, title, body, button })
   const waitingSignoff = cycle.status === 'approved' && !!cycle.financeApprovedBy && cycle.signoffRequired && !cycle.signoffBy
   const total = cycle.progress?.total || 0, done = cycle.progress?.done || 0
@@ -154,9 +157,10 @@ export default function CycleDetailPage() {
           <li><strong>File your returns</strong> with the authorities, then record their reference number.<StatutoryFiles cycleId={id!} canAct={canAct} /></li>
           <li>
             <strong>Record that you paid.</strong>{' '}
-            {cycle.paidAt ? <span className="pill ok">Paid on {fmtDate(cycle.paidAt)}</span> : (
+            {cycle.paidAt ? <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}><span className="pill ok">Paid on {fmtDate(cycle.paidAt)}</span>{cycle.paidAmount != null && (Math.abs(cycle.paidAmount - (cycle.totals?.net ?? 0)) < 0.01 ? <span className="pill ok" style={{ textTransform: 'none' }}>Amount matches the run total</span> : <span className="pill warn" style={{ textTransform: 'none', whiteSpace: 'normal' }}>You paid {money0(cycle.paidAmount, cur)}, the run total is {money0(cycle.totals?.net ?? 0, cur)}: check the difference</span>)}</span> : (
               <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginLeft: 6 }}>
                 <input className="input" type="date" aria-label="Date paid" value={payDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setPayDate(e.target.value)} style={{ width: 160 }} />
+                <input className="input" aria-label="Amount paid" type="number" step="0.01" min="0" placeholder={'Amount paid (optional), run total ' + money0(cycle.totals?.net ?? 0, cur)} value={payAmount} onChange={(e) => setPayAmount(e.target.value)} style={{ width: 260 }} />
                 <input className="input" aria-label="Note" placeholder="Note (optional)" value={payNote} onChange={(e) => setPayNote(e.target.value)} style={{ width: 200 }} />
                 <button className="btn btn-primary btn-sm" disabled={markPaid.isPending || !payDate} onClick={() => markPaid.mutate()}>I have paid</button>
               </span>
@@ -230,6 +234,8 @@ function Check({ it, canVerify }: { it: any; canVerify?: boolean }) {
   const [open, setOpen] = useState(false)
   const verifyAll = useVerifyAllBanks()
   const [note, setNote] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [askError, setAskError] = useState('')
   const bad = it.status === 'check'
   return (
     <div style={{ display: 'grid', gap: 4 }}>
@@ -240,7 +246,8 @@ function Check({ it, canVerify }: { it: any; canVerify?: boolean }) {
           <div className="dim" style={{ fontSize: 13 }}>{it.summary}</div>
           {it.people.length > 0 && <button className="link" style={{ fontSize: 12 }} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} {it.count > it.people.length ? `first ${it.people.length} of ${it.count}` : `${it.count}`} {it.count === 1 ? 'person' : 'people'}</button>}
           {open && <div style={{ fontSize: 13, marginTop: 4 }}>{it.people.map((p: any) => <Link key={p.id} to={`/employees/${p.id}`} style={{ marginRight: 12, display: 'inline-block' }}>{p.name}{p.detail ? ` (${p.detail})` : ''}</Link>)}</div>}
-          {bad && canVerify && it.key === 'bank_verified' && <button className="btn btn-primary btn-sm" style={{ marginTop: 6 }} disabled={verifyAll.isPending} onClick={() => { if (window.confirm('Mark the bank details of all ' + it.count + ' people as checked? Do this only after you have compared them with the source. Details you entered yourself are skipped: another Payroll admin must check those.')) verifyAll.mutate(undefined, { onSuccess: (r) => setNote(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped because you entered them' : '') + '.'), onError: () => setNote('That did not work. Please try again.') }) }}>{verifyAll.isPending ? 'Verifying…' : 'Verify all'}</button>}
+          {bad && canVerify && it.key === 'bank_verified' && <button className="btn btn-primary btn-sm" style={{ marginTop: 6 }} disabled={verifyAll.isPending} onClick={() => { setAskError(''); setAsking(true) }}>Verify all</button>}
+          <BankCheckModal open={asking} onClose={() => setAsking(false)} title="Mark all bank details as checked" intro={'This marks the bank details of all ' + it.count + ' people as checked. Do it only after you have compared them with documents from the bank. Details you entered yourself are skipped: another Payroll admin must check those.'} busy={verifyAll.isPending} error={askError} onConfirm={(v) => verifyAll.mutate({ checkedAgainst: v.checkedAgainst, note: v.note }, { onSuccess: (r) => { setAsking(false); setNote(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped because you entered them' : '') + '.') }, onError: (e: any) => setAskError(e?.response?.data?.message || 'That did not work. Please try again.') })} />
           {note && <div className="pill ok" style={{ marginTop: 6, textTransform: 'none', whiteSpace: 'normal' }}>{note}</div>}
           {bad && it.fix && <Link to={it.fix.path} className="link" style={{ fontSize: 12, marginLeft: it.people.length ? 10 : 0 }}>{it.fix.label} →</Link>}
         </div>

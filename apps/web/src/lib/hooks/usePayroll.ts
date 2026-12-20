@@ -112,7 +112,7 @@ export async function downloadCsv(path: string, params?: Record<string, string |
 
 // ─── The run screen ───
 export function usePayrollSettings() {
-  return useQuery({ queryKey: ['payroll-settings'], queryFn: async () => (await api.get('/payroll/settings')).data.data as { changeLimitPct: number; approvals: 'one' | 'two'; canChangeApprovals: boolean; payrollAdmins: number } })
+  return useQuery({ queryKey: ['payroll-settings'], queryFn: async () => (await api.get('/payroll/settings')).data.data as { changeLimitPct: number; approvals: 'one' | 'two'; blockFinalise: boolean; canChangeApprovals: boolean; payrollAdmins: number } })
 }
 export function usePrecheck(id: string, enabled: boolean) {
   return useQuery({ queryKey: ['payroll-precheck', id], enabled: !!id && enabled, queryFn: async () => (await api.get(`/payroll/cycles/${id}/precheck`)).data.data as { items: any[]; ready: boolean } })

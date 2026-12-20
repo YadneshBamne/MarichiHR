@@ -5,6 +5,7 @@ import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { useVerifyAllBanks } from '../../lib/hooks/useEmployees'
+import BankCheckModal from './BankCheckModal'
 import { parseCsv } from './ImportEmployeesPage'
 
 // Spreadsheet imports for people already in the company (matched by employee ID or work email). All or nothing.
@@ -21,6 +22,8 @@ export default function DataImportCard() {
   const toast = useToast()
   const { hasRole } = useAuth()
   const verifyAll = useVerifyAllBanks()
+  const [asking, setAsking] = useState(false)
+  const [askError, setAskError] = useState('')
   const [type, setType] = useState<T>('leave_balances')
   const [rows, setRows] = useState<Record<string, string>[]>([])
   const [fileName, setFileName] = useState('')
@@ -69,7 +72,8 @@ export default function DataImportCard() {
       </div>
       {type === 'bank_details' && hasRole('payroll_admin') && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button className="btn btn-ghost btn-sm" disabled={verifyAll.isPending} onClick={() => { if (window.confirm('Mark every unchecked bank detail as checked? Do this only after you have compared them with the source. Details you entered yourself are skipped.')) verifyAll.mutate(undefined, { onSuccess: (r) => toast(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped (you entered them)' : '')), onError: (e) => toast(errMsg(e), 'error') }) }}>{verifyAll.isPending ? 'Verifying…' : 'Verify all bank details'}</button>
+          <button className="btn btn-ghost btn-sm" disabled={verifyAll.isPending} onClick={() => { setAskError(''); setAsking(true) }}>Verify all bank details</button>
+          <BankCheckModal open={asking} onClose={() => setAsking(false)} title="Mark all bank details as checked" intro="This marks every unchecked bank detail as checked. Do it only after you have compared them with documents from the bank. Details you entered yourself are skipped." busy={verifyAll.isPending} error={askError} onConfirm={(v) => verifyAll.mutate({ checkedAgainst: v.checkedAgainst, note: v.note }, { onSuccess: (r) => { setAsking(false); toast(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped (you entered them)' : '')) }, onError: (e) => setAskError(errMsg(e)) })} />
           <span className="dim" style={{ fontSize: 12 }}>Payroll admins only. A different person from the one who entered the details.</span>
         </div>
       )}

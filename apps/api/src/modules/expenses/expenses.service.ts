@@ -4,6 +4,8 @@ import { AppError } from '../../shared/utils/AppError'
 import { AccessUser, assertCanApprove } from '../../shared/utils/access'
 import { businessToday, normaliseDateInput } from '../../shared/utils/businessDate'
 import { expenseRequestService } from './requests.service'
+import mongoose from 'mongoose'
+import { notify, userIdOfEmployee } from '../../infrastructure/notifications/notify'
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -18,6 +20,19 @@ async function audit(user: AccessUser, action: string, claimId: string, newValue
   await prisma.auditLog.create({
     data: { tenantId: user.tenantId, userId: user.userId, action, entityType: 'expense_claim', entityId: claimId, newValue },
   })
+}
+
+// How old a claim may be (the company chooses; MongoDB API only; 0 = no limit). Default 90 days.
+async function maxClaimAgeDays(tenantId: string): Promise<number> {
+  if (process.env.DB_PROVIDER !== 'mongo') return 0
+  const t: any = await mongoose.connection.collection('tenants').findOne({ _id: tenantId } as any, { projection: { expenseMaxAgeDays: 1 } })
+  const v = t?.expenseMaxAgeDays
+  return v === undefined || v === null ? 90 : Number(v)
+}
+
+// Tell the person who claimed (never blocks the action)
+async function tellClaimant(tenantId: string, employeeId: string, claimId: string, type: string, title: string, body: string) {
+  try { const uid = await userIdOfEmployee(tenantId, employeeId); if (uid) await notify({ tenantId, userIds: [uid], type, title, body, link: '/expenses', entityType: 'expense_claim', entityId: claimId }) } catch (e) { console.error('[expenses] notice failed', (e as Error).message) }
 }
 
 async function getHomeCurrency(tenantId: string) {
@@ -101,7 +116,11 @@ export const expensesService = {
 
     if (body.expenseRequestId) await expenseRequestService.assertClaimable(user, body.expenseRequestId)
     const expenseDate = normaliseDateInput(body.expenseDate)
-    if (expenseDate > (await businessToday(tenantId))) throw new AppError('Expense date cannot be in the future', 400)
+    const todayBiz = await businessToday(tenantId)
+    if (expenseDate > todayBiz) throw new AppError('Expense date cannot be in the future', 400)
+    const maxAge = await maxClaimAgeDays(tenantId)
+    const age = Math.floor((todayBiz.getTime() - expenseDate.getTime()) / 86_400_000)
+    if (maxAge > 0 && age > maxAge) throw new AppError(`Claims must be made within ${maxAge} days of the expense, and this one is ${age} days old. Ask your Finance team if it can still be claimed.`, 400)
 
     let data: Omit<Prisma.ReimbursementClaimUncheckedCreateInput, 'tenantId' | 'employeeId'>
     if (body.claimType === 'per_diem') {
@@ -281,6 +300,7 @@ export const expensesService = {
     })
     if (res.count === 0) throw new AppError(`Claim is already ${claim.status}`, 400)
     await audit(user, 'EXPENSE_REJECTED', id, { step: 'manager', reason })
+    void tellClaimant(user.tenantId, claim.employeeId, id, 'expense.rejected', 'Your expense claim was not approved', `Reason: ${reason}`)
     return prisma.reimbursementClaim.findUnique({ where: { id }, include: claimInclude })
   },
 
@@ -322,6 +342,7 @@ export const expensesService = {
     })
     if (res.count === 0) throw new AppError(`Claim must be manager-approved first (it is ${claim.status})`, 400)
     await audit(user, 'EXPENSE_FINANCE_APPROVED', id)
+    void tellClaimant(user.tenantId, claim.employeeId, id, 'expense.approved', 'Your expense claim is approved', 'It will be paid with your pay in the next payroll run.')
     return prisma.reimbursementClaim.findUnique({ where: { id }, include: claimInclude })
   },
 
@@ -333,6 +354,7 @@ export const expensesService = {
     })
     if (res.count === 0) throw new AppError(`Claim must be manager-approved first (it is ${claim.status})`, 400)
     await audit(user, 'EXPENSE_REJECTED', id, { step: 'finance', reason })
+    void tellClaimant(user.tenantId, claim.employeeId, id, 'expense.rejected', 'Your expense claim was not approved', `Reason: ${reason}`)
     return prisma.reimbursementClaim.findUnique({ where: { id }, include: claimInclude })
   },
 

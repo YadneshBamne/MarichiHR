@@ -89,6 +89,8 @@ export function createApp() {
   }
 
   app.use('/api/v1/auth', authRouter)
+  // proof that bank details were checked (photo or PDF of the bank letter, statement or cheque) answers first on MongoDB
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/employees', authenticate, require('./modules/employees/bank-proof.mongo.router').bankProofRouter)
   app.use('/api/v1/employees', employeeRouter)
   // Installable apps are gated per company; contracts (under /leave) belong to core employment records
   app.use('/api/v1/leave', authenticate, requireModule('leave', ['/contracts']), leaveRouter)
@@ -100,6 +102,7 @@ export function createApp() {
   app.use('/api/v1/payroll', authenticate, requireModule('payroll'), payrollRouter)
   // receipts on a claim (photos and PDFs) answer first on MongoDB; the rest falls through to the expenses router
   if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/expenses', authenticate, requireModule('expenses'), require('./modules/expenses/expenses.receipts.mongo.router').expenseReceiptsRouter)
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/expenses', authenticate, requireModule('expenses'), require('./modules/expenses/expenses.policy.mongo.router').expensePolicyRouter)
   app.use('/api/v1/expenses', authenticate, requireModule('expenses'), expensesRouter)
   app.use('/api/v1/exits', authenticate, requireModule('exits'), exitsRouter)
   app.use('/api/v1/company', companyRouter)

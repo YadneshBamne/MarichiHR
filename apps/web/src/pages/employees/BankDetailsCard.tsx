@@ -2,7 +2,10 @@ import { useState } from 'react'
 import Badge from '../../components/ui/Badge'
 import Modal from '../../components/ui/Modal'
 import { useAuth } from '../../contexts/AuthContext'
-import { useUpdateBank, useVerifyBank } from '../../lib/hooks/useEmployees'
+import { useUpdateBank, useVerifyBank, uploadBankProof } from '../../lib/hooks/useEmployees'
+import api from '../../lib/api'
+import BankCheckModal, { bankCheckLabel } from './BankCheckModal'
+import { fmtDate } from '../../lib/format'
 import MasterSelect from '../../components/ui/MasterSelect'
 import { useMasters } from '../../lib/hooks/useMasters'
 
@@ -18,6 +21,7 @@ export default function BankDetailsCard({ employee }: { employee: any }) {
   const [form, setForm] = useState({ bankName: '', bankAccountNo: '', bankIfscSwift: '' })
   const [error, setError] = useState('')
   const [verifyError, setVerifyError] = useState('')
+  const [checking, setChecking] = useState(false)
 
   const hasDetails = !!employee.bankName && !!employee.bankAccountLast4
 
@@ -44,14 +48,17 @@ export default function BankDetailsCard({ employee }: { employee: any }) {
     }
   }
 
-  const doVerify = async () => {
+  const doVerify = async (v: { checkedAgainst: string; note?: string; file?: File }) => {
     setVerifyError('')
     try {
-      await verify.mutateAsync()
+      if (v.file) await uploadBankProof(employee.id, v.file)
+      await verify.mutateAsync({ checkedAgainst: v.checkedAgainst, note: v.note })
+      setChecking(false)
     } catch (err: any) {
       setVerifyError(err?.response?.data?.message || 'Verification failed')
     }
   }
+  const openProof = async (pid: string) => { try { window.open((await api.get(`/employees/${employee.id}/bank/proof/${pid}`)).data.data.url, '_blank', 'noopener') } catch { setVerifyError('Could not open that file') } }
 
   return (
     <div style={{ gridColumn: '1 / -1', marginTop: 16 }}>
@@ -69,16 +76,24 @@ export default function BankDetailsCard({ employee }: { employee: any }) {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {hasDetails && <Badge label={employee.bankVerified ? 'Verified' : 'Unverified'} variant={employee.bankVerified ? 'approved' : 'pending'} />}
             {canVerify && hasDetails && !employee.bankVerified && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={doVerify} disabled={verify.isPending}>{verify.isPending ? 'Verifying…' : 'Verify'}</button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => { setVerifyError(''); setChecking(true) }}>Verify</button>
             )}
             {canEdit && <button type="button" className="btn btn-ghost btn-sm" onClick={openEdit}>{hasDetails ? 'Edit' : 'Add'}</button>}
           </div>
         </div>
-        {verifyError && <div role="alert" style={{ marginTop: 10, background: 'var(--danger-bg)', color: 'var(--danger)', borderRadius: 12, padding: '8px 10px', fontSize: 12 }}>{verifyError}</div>}
+        {employee.bankVerified && (employee.bankCheckedAgainst || (employee.bankProofs ?? []).length > 0) && (
+          <div className="dim" style={{ marginTop: 8, fontSize: 12, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <span>Checked against: {bankCheckLabel(employee.bankCheckedAgainst) ?? 'not recorded'}{employee.bankVerifiedAt ? ' on ' + fmtDate(employee.bankVerifiedAt) : ''}{employee.bankCheckNote ? ' (' + employee.bankCheckNote + ')' : ''}</span>
+            {(employee.bankProofs ?? []).map((p: any) => <button key={p.id} type="button" className="link" onClick={() => openProof(p.id)}>{p.name}</button>)}
+          </div>
+        )}
+        {verifyError && !checking && <div role="alert" style={{ marginTop: 10, background: 'var(--danger-bg)', color: 'var(--danger)', borderRadius: 12, padding: '8px 10px', fontSize: 12 }}>{verifyError}</div>}
         {hasDetails && !employee.bankVerified && !verifyError && (
           <div className="dim" style={{ marginTop: 8, fontSize: 12 }}>{canVerify ? 'You can verify these unless you entered them: it takes a different person.' : 'A payroll admin verifies these details (a different person from whoever entered them). Nothing is paid to an unverified account.'}</div>
         )}
       </div>
+
+      <BankCheckModal open={checking} onClose={() => setChecking(false)} title="Mark bank details as checked" intro="A second person confirms the details are right. Compare them with a document from the bank, and keep a photo of it here." withFile busy={verify.isPending} error={verifyError} onConfirm={doVerify} />
 
       {canEdit && (
         <Modal open={editing} onClose={() => setEditing(false)} title="Bank details" width={440}>

@@ -98,10 +98,10 @@ async function roundingFor(tenantId: string): Promise<'none' | 'whole'> {
 }
 
 // The company's payroll choices: how big a pay change is flagged (default 10%) and whether one or two Payroll admins approve (default two; a new company may choose one)
-export async function payrollPrefs(tenantId: string): Promise<{ changeLimitPct: number; approvals: 'one' | 'two' }> {
-  const t: any = await Tenant.findById(tenantId).select('payrollChangeLimitPct payrollApprovals').lean()
+export async function payrollPrefs(tenantId: string): Promise<{ changeLimitPct: number; approvals: 'one' | 'two'; blockFinalise: boolean }> {
+  const t: any = await Tenant.findById(tenantId).select('payrollChangeLimitPct payrollApprovals payrollBlockFinalise').lean()
   const pct = Number(t?.payrollChangeLimitPct)
-  return { changeLimitPct: pct > 0 && pct <= 100 ? pct : 10, approvals: t?.payrollApprovals === 'one' ? 'one' : 'two' }
+  return { changeLimitPct: pct > 0 && pct <= 100 ? pct : 10, approvals: t?.payrollApprovals === 'one' ? 'one' : 'two', blockFinalise: t?.payrollBlockFinalise === true }
 }
 
 const rawFind = (name: string, filter: object) => col(name).find(filter as any).toArray() as Promise<any[]>
@@ -488,6 +488,11 @@ export const payrollService = {
     if (cycle.status !== 'approved') throw new AppError(`Cycle must be approved to disburse (currently ${cycle.status})`, 400)
     if (!cycle.approvedBy || !cycle.financeApprovedBy) throw new AppError('Both approvals (two different Payroll admins) are required before disbursement', 400)
     if (!cycle.signoffBy && (await needsSignoff(cycleId, tenantId))) throw new AppError('This payroll is above the sign-off amount: a System admin must sign it off first', 400)
+    // The company can choose not to finalise while someone would be missing from the bank file (Settings > Payroll)
+    if ((await payrollPrefs(tenantId)).blockFinalise) {
+      const { excluded } = await evaluateBankEligibility(cycleId, tenantId)
+      if (excluded.length) throw new AppError(`Your company's setting stops this payroll being finalised while anyone would be missing from the bank file. Sort these out first: ${excluded.slice(0, 5).map((e: any) => `${e.name} (${e.reason})`).join('; ')}${excluded.length > 5 ? ` and ${excluded.length - 5} more` : ''}.`, 409)
+    }
 
     // only the expense-claim lines matter here: ask the database for them instead of loading every payslip with all its lines
     const claimIds: string[] = ((await Payslip.aggregate([{ $match: { payrollCycleId: cycleId } }, { $unwind: '$lines' }, { $match: { 'lines.sourceRefType': 'reimbursement_claim', 'lines.sourceRefId': { $ne: null } } }, { $group: { _id: '$lines.sourceRefId' } }])) as any[]).map((x) => x._id)

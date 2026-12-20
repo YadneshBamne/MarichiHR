@@ -156,7 +156,7 @@ export function useUpdateBank(id: string) {
 export function useVerifyBank(id: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async () => (await api.post(`/employees/${id}/bank/verify`)).data.data,
+    mutationFn: async (body?: { checkedAgainst?: string; note?: string }) => (await api.post(`/employees/${id}/bank/verify`, body ?? {})).data.data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['employee', id] }),
   })
 }
@@ -165,7 +165,7 @@ export function useVerifyBank(id: string) {
 export function useVerifyAllBanks() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async () => (await api.post('/employees/bank/verify-all')).data.data as { verified: number; skippedOwn: number },
+    mutationFn: async (body?: { checkedAgainst?: string; note?: string }) => (await api.post('/employees/bank/verify-all', body ?? {})).data.data as { verified: number; skippedOwn: number },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['payroll-precheck'] }); qc.invalidateQueries({ queryKey: ['employee'] }) },
   })
 }
@@ -184,4 +184,10 @@ export function useRemoveResumeLine(employeeId: string) {
     mutationFn: async (lineId: string) => { await api.delete(`/employees/${employeeId}/resume/${lineId}`) },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['employee', employeeId] }),
   })
+}
+
+// A photo or PDF of what the bank details were checked against
+export async function uploadBankProof(id: string, file: File) {
+  const form = new FormData(); form.append('file', file)
+  return (await api.post(`/employees/${id}/bank/proof`, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.data
 }

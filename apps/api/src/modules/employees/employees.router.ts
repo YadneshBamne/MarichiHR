@@ -32,6 +32,8 @@ import {
   ListQuerySchema,
   ReinstateSchema,
   BankDetailsSchema,
+  VerifyBankSchema,
+  VerifyAllBanksSchema,
   UpdateOrgUnitSchema,
   UpdateJobPositionSchema,
   UpdateWorkLocationSchema,
@@ -132,9 +134,9 @@ employeeRouter.get('/:id/360', requirePermission('employees:read'), validate(z.o
   res.json({ success: true, data: await profile360(req.user!, String(req.params.id)) })
 }))
 employeeRouter.patch('/:id', requirePermission('employees:write'), validate(UpdateEmployeeSchema), employeeController.update)
-employeeRouter.post('/bank/verify-all', requirePermission('payroll:disburse'), employeeController.verifyAllBanks)
+employeeRouter.post('/bank/verify-all', requirePermission('payroll:disburse'), validate(VerifyAllBanksSchema), employeeController.verifyAllBanks)
 employeeRouter.patch('/:id/bank', requirePermission('employees:write'), validate(BankDetailsSchema), employeeController.updateBank)
-employeeRouter.post('/:id/bank/verify', requirePermission('payroll:disburse'), employeeController.verifyBank)
+employeeRouter.post('/:id/bank/verify', requirePermission('payroll:disburse'), validate(VerifyBankSchema), employeeController.verifyBank)
 // Login access: HR and system admins decide who can sign in and with which roles
 const accessAdmins = requireRoles('hr_admin', 'system_admin')
 employeeRouter.get('/:id/access', accessAdmins, asyncHandler(async (req, res) => {

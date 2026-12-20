@@ -383,7 +383,7 @@ export const employeeService = {
     return toSafeEmployee(updated)
   },
 
-  async verifyAllBanks(tenantId: string, userId: string) {
+  async verifyAllBanks(tenantId: string, userId: string, _dto: { checkedAgainst?: string; note?: string } = {}) {
     const pending = await prisma.employee.findMany({ where: { tenantId, active: true, bankVerified: false, bankName: { not: null }, bankAccountNo: { not: null } }, select: { id: true } })
     let verified = 0, skippedOwn = 0
     for (const p of pending) {
@@ -392,7 +392,7 @@ export const employeeService = {
     return { verified, skippedOwn }
   },
 
-  async verifyBank(id: string, tenantId: string, userId: string) {
+  async verifyBank(id: string, tenantId: string, userId: string, _dto: { checkedAgainst?: string; note?: string } = {}) {
     const employee = await prisma.employee.findFirst({ where: { id, tenantId } })
     if (!employee) throw new AppError('Employee not found', 404)
     if (!employee.bankAccountNo || !employee.bankName) throw new AppError('This employee has no bank details to verify', 400)

@@ -6,6 +6,7 @@ import Modal from '../../components/ui/Modal'
 import { useToast } from '../../components/ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { usePayrollSettings } from '../../lib/hooks/usePayroll'
+import Switch from '../../components/ui/Switch'
 
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 interface Tpl { title: string; accent: string; headerNote: string; footerNote: string; showLogo: boolean; showEmployerContributions: boolean; showDays: boolean }
@@ -46,6 +47,16 @@ export default function PayrollSettingsPage() {
             <button className="btn btn-primary" disabled={!canLimit || put.isPending || Number(limit) === d.changeLimitPct || !(Number(limit) >= 1 && Number(limit) <= 100)} onClick={() => put.mutate({ changeLimitPct: Number(limit) })}>Save</button>
           </section>
         )}
+        {d && (
+          <section className="card" style={{ padding: 20, display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 260 }}>
+              <h2 style={{ fontSize: 18 }}>Stop Finalise when someone would not be paid by bank</h2>
+              <p className="dim" style={{ fontSize: 13, marginTop: 2 }}>If this is on, a payroll cannot be finalised while anyone has no bank details, or bank details nobody has checked yet. You see who, fix it, then finalise. If it is off, you get a warning only. Switch it on once your bank details are all in.</p>
+            </div>
+            <Switch on={d.blockFinalise} label="Stop Finalise when someone would not be paid by bank" disabled={!canLimit || put.isPending} onChange={(v) => put.mutate({ blockFinalise: v })} />
+          </section>
+        )}
+        <CompanyNumbers />
         <PayslipLayout />
       </div>
       <Modal open={!!ask} onClose={() => setAsk(null)} title={ask === 'one' ? 'Use one approver?' : 'Use two approvers?'} width={460}>
@@ -95,6 +106,30 @@ function PayslipLayout() {
         </div>
         <iframe title="Payslip preview" srcDoc={html} sandbox="" style={{ width: '100%', height: 560, border: '1px solid var(--line)', borderRadius: 14, background: '#fff' }} />
       </div>
+    </section>
+  )
+}
+
+// The company's own registration numbers with the authorities (printed on the statutory returns)
+const NUMBER_FIELDS: [string, string][] = [['tpin', 'ZRA TPIN'], ['napsa', 'NAPSA employer number'], ['nhima', 'NHIMA employer number'], ['wcfcb', 'WCFCB number (if you have one)']]
+function CompanyNumbers() {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const { hasRole } = useAuth()
+  const q = useQuery({ queryKey: ['employer-numbers'], retry: false, queryFn: async () => (await api.get('/tax/statutory/employer-numbers')).data.data as Record<string, string> })
+  const [v, setV] = useState<Record<string, string>>({})
+  useEffect(() => { if (q.data) setV(q.data) }, [q.data])
+  const save = useMutation({ mutationFn: async () => api.put('/tax/statutory/employer-numbers', Object.fromEntries(Object.entries(v).filter(([, x]) => x?.trim()).map(([k, x]) => [k, x.trim()]))), onSuccess: () => { toast('Saved'); qc.invalidateQueries({ queryKey: ['employer-numbers'] }); qc.invalidateQueries({ queryKey: ['payroll-precheck'] }) }, onError: (e: any) => toast(errMsg(e), 'error') })
+  if (!q.data && !q.isError) return null
+  if (q.isError) return null
+  const can = hasRole('payroll_admin')
+  return (
+    <section className="card" style={{ padding: 20, display: 'grid', gap: 12 }}>
+      <div><h2 style={{ fontSize: 18 }}>Your company's numbers</h2><p className="dim" style={{ fontSize: 13, marginTop: 2 }}>The numbers the tax and pension authorities gave your company. They are printed on the NAPSA, NHIMA and ZRA returns, and the payroll checklist reminds you if they are missing.</p></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+        {NUMBER_FIELDS.map(([k, label]) => <div key={k} className="field"><label htmlFor={'cn-' + k}>{label}</label><input id={'cn-' + k} className="input" maxLength={30} value={v[k] ?? ''} disabled={!can} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></div>)}
+      </div>
+      {can ? <div><button className="btn btn-primary" disabled={save.isPending} onClick={() => save.mutate()}>Save</button></div> : <span className="dim" style={{ fontSize: 12 }}>Only a Payroll admin can change these.</span>}
     </section>
   )
 }

@@ -3,6 +3,7 @@ import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { employeeService, orgUnitService, jobPositionService, workLocationService } from './employees.service'
 import { assertInHrScope, hrScope } from '../../shared/utils/access'
 import { AppError } from '../../shared/utils/AppError'
+import { notify, userIdsWithRole } from '../../infrastructure/notifications/notify'
 
 // An HR Business Partner (an HR admin limited to some departments) changes records only inside those departments; a person may always edit their own skills and resume
 const inScope = (req: Request, id: string) => assertInHrScope(req.user!, id)
@@ -120,19 +121,28 @@ export const employeeController = {
     const { tenantId, userId } = req.user!
     await inScope(req, req.params['id'] as string)
     const employee = await employeeService.updateBank(req.params['id'] as string, tenantId, userId, req.body)
+    // Tell the person and the Payroll admins: an unexpected change of bank account is the quickest way to spot payroll fraud
+    void (async () => {
+      try {
+        const who = `${employee.firstName} ${employee.lastName}`, link = `/employees/${employee.id}`
+        const admins = (await userIdsWithRole(tenantId, 'payroll_admin')).filter((u) => u !== userId && u !== employee.userId)
+        await notify({ tenantId, userIds: [employee.userId], type: 'payroll.bank_changed', title: 'Your bank details were changed', body: 'Your bank details were changed today. If you did not ask for this, tell HR straight away.', link, entityType: 'employee', entityId: employee.id })
+        await notify({ tenantId, userIds: admins, type: 'payroll.bank_changed', title: `${who}'s bank details were changed`, body: 'A different Payroll admin must check them before they can be paid. Make sure the change is genuine.', link, entityType: 'employee', entityId: employee.id })
+      } catch (e) { console.error('[bank] change notice failed', (e as Error).message) }
+    })()
     res.json({ success: true, data: employee })
   }),
 
   verifyBank: asyncHandler(async (req: Request, res: Response) => {
     const { tenantId, userId } = req.user!
     await inScope(req, req.params['id'] as string)
-    const employee = await employeeService.verifyBank(req.params['id'] as string, tenantId, userId)
+    const employee = await employeeService.verifyBank(req.params['id'] as string, tenantId, userId, req.body ?? {})
     res.json({ success: true, data: employee })
   }),
 
   verifyAllBanks: asyncHandler(async (req: Request, res: Response) => {
     const { tenantId, userId } = req.user!
-    res.json({ success: true, data: await employeeService.verifyAllBanks(tenantId, userId) })
+    res.json({ success: true, data: await employeeService.verifyAllBanks(tenantId, userId, req.body ?? {}) })
   }),
 
   archive: asyncHandler(async (req: Request, res: Response) => {

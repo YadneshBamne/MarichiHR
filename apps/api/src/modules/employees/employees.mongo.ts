@@ -180,12 +180,14 @@ export async function assertRefsInTenant(tenantId: string, refs: { parentOrgUnit
 }
 
 function toSafeEmployee<T extends Record<string, any>>(employee: T) {
-  const { bankAccountNo, ...rest } = employee
+  const { bankAccountNo, bankProofs, ...rest } = employee
   let bankAccountLast4: string | null = null
   if (bankAccountNo) {
     try { bankAccountLast4 = last4(decryptField(bankAccountNo)) } catch { console.warn(`[bank] could not decrypt account number for employee ${rest.id}`) }
   }
-  return { ...rest, bankAccountLast4 }
+  // proof files that belong to the account now on file (never the storage path)
+  const proofs = (Array.isArray(bankProofs) ? bankProofs : []).filter((p: any) => p.bankLast4 === bankAccountLast4).map((p: any) => ({ id: p.id, name: p.name, type: p.type, at: p.at }))
+  return { ...rest, bankAccountLast4, bankProofs: proofs }
 }
 
 const UPDATABLE_FIELDS = new Set(Object.keys(UpdateEmployeeSchema.shape.body.shape))
@@ -196,6 +198,7 @@ function shapeEmployeeForViewer(employee: Record<string, any>, user: AccessUser)
   const canBank = self || hasAnyRole(user, 'hr_admin', 'payroll_admin', 'system_admin')
   const safe: Record<string, any> = toSafeEmployee(employee)
   if (!canCompensation) delete safe.contracts
+  if (!hasAnyRole(user, 'payroll_admin', 'compliance_officer')) for (const key of ['bankCheckedAgainst', 'bankCheckNote', 'bankProofs']) delete safe[key] // evidence only for Payroll and Compliance
   if (!canBank) for (const key of ['bankAccountLast4', 'bankName', 'bankIfscSwift', 'bankVerified', 'bankVerifiedBy', 'bankVerifiedAt']) delete safe[key]
   return safe
 }
@@ -343,26 +346,27 @@ export const employeeService = {
     const current: any = await Employee.findOne({ _id: id, tenantId }).select('active').lean()
     if (current && !current.active) throw new AppError('This person is archived. Reinstate them before changing bank details.', 400)
     const updated: any = await Employee.findOneAndUpdate({ _id: id, tenantId },
-      { $set: { bankName: dto.bankName, bankAccountNo: encryptField(dto.bankAccountNo), bankIfscSwift: dto.bankIfscSwift ?? null, bankVerified: false, bankVerifiedBy: null, bankVerifiedAt: null } }, { returnDocument: 'after' }).lean()
+      { $set: { bankName: dto.bankName, bankAccountNo: encryptField(dto.bankAccountNo), bankIfscSwift: dto.bankIfscSwift ?? null, bankVerified: false, bankVerifiedBy: null, bankVerifiedAt: null, bankCheckedAgainst: null, bankCheckNote: null } }, { returnDocument: 'after' }).lean()
     if (!updated) throw new AppError('Employee not found', 404)
     await audit({ tenantId, userId, action: 'BANK_DETAILS_UPDATED', entityType: 'employee', entityId: id, newValue: { bankName: dto.bankName, last4: last4(dto.bankAccountNo) } })
     return toSafeEmployee(ser(updated))
   },
 
   // Maker-checker: a different user than the one who entered the details must verify them
-  async verifyBank(id: string, tenantId: string, userId: string) {
+  async verifyBank(id: string, tenantId: string, userId: string, dto: { checkedAgainst?: string; note?: string } = {}) {
     const employee: any = await Employee.findOne({ _id: id, tenantId }).lean()
     if (!employee) throw new AppError('Employee not found', 404)
     if (!employee.bankAccountNo || !employee.bankName) throw new AppError('This employee has no bank details to verify', 400)
     const lastWrite: any = await AuditLog.findOne({ tenantId, entityType: 'employee', entityId: id, action: 'BANK_DETAILS_UPDATED' }).sort({ createdAt: -1 }).lean()
     if (lastWrite?.userId === userId) throw new AppError('Bank details must be verified by a different user than the one who entered them', 403)
-    const updated: any = await Employee.findOneAndUpdate({ _id: id, tenantId }, { $set: { bankVerified: true, bankVerifiedBy: userId, bankVerifiedAt: new Date() } }, { returnDocument: 'after' }).lean()
-    await audit({ tenantId, userId, action: 'BANK_DETAILS_VERIFIED', entityType: 'employee', entityId: id, newValue: { bankName: employee.bankName } })
+    const updated: any = await Employee.findOneAndUpdate({ _id: id, tenantId }, { $set: { bankVerified: true, bankVerifiedBy: userId, bankVerifiedAt: new Date(), bankCheckedAgainst: dto.checkedAgainst ?? null, bankCheckNote: dto.note ?? null } }, { returnDocument: 'after' }).lean()
+    const proofs = (employee.bankProofs ?? []).filter((p: any) => p.bankLast4 === last4(decryptField(employee.bankAccountNo))).length
+    await audit({ tenantId, userId, action: 'BANK_DETAILS_VERIFIED', entityType: 'employee', entityId: id, newValue: { bankName: employee.bankName, checkedAgainst: dto.checkedAgainst ?? 'not recorded', proofFiles: proofs } })
     return toSafeEmployee(ser(updated))
   },
 
   // Verify every unchecked bank detail in one go. Same rule as one at a time: not the ones this person entered themselves.
-  async verifyAllBanks(tenantId: string, userId: string) {
+  async verifyAllBanks(tenantId: string, userId: string, dto: { checkedAgainst?: string; note?: string } = {}) {
     const pending: any[] = await Employee.find({ tenantId, active: true, bankVerified: { $ne: true }, bankName: { $nin: [null, ''] }, bankAccountNo: { $nin: [null, ''] } }).select('_id bankName').lean()
     if (!pending.length) return { verified: 0, skippedOwn: 0 }
     const ids = pending.map((p) => String(p._id))
@@ -373,8 +377,8 @@ export const employeeService = {
     const mine = new Set(writes.filter((w) => w.userId === userId).map((w) => String(w._id)))
     const ok = pending.filter((p) => !mine.has(String(p._id)))
     if (ok.length) {
-      await Employee.updateMany({ tenantId, _id: { $in: ok.map((p) => String(p._id)) } }, { $set: { bankVerified: true, bankVerifiedBy: userId, bankVerifiedAt: new Date() } })
-      for (let i = 0; i < ok.length; i += 25) await Promise.all(ok.slice(i, i + 25).map((p) => audit({ tenantId, userId, action: 'BANK_DETAILS_VERIFIED', entityType: 'employee', entityId: String(p._id), newValue: { bankName: p.bankName, bulk: true } })))
+      await Employee.updateMany({ tenantId, _id: { $in: ok.map((p) => String(p._id)) } }, { $set: { bankVerified: true, bankVerifiedBy: userId, bankVerifiedAt: new Date(), bankCheckedAgainst: dto.checkedAgainst ?? null, bankCheckNote: dto.note ?? null } })
+      for (let i = 0; i < ok.length; i += 25) await Promise.all(ok.slice(i, i + 25).map((p) => audit({ tenantId, userId, action: 'BANK_DETAILS_VERIFIED', entityType: 'employee', entityId: String(p._id), newValue: { bankName: p.bankName, bulk: true, checkedAgainst: dto.checkedAgainst ?? 'not recorded' } })))
     }
     return { verified: ok.length, skippedOwn: pending.length - ok.length }
   },

@@ -55,6 +55,38 @@ async function call(method, path, token, body) {
     check((await db.collection('audit_logs').countDocuments({ tenantId, action: 'BANK_DETAILS_VERIFIED', entityId: { $in: [a, b, c] } })) === 3, 'one audit row per person')
     const noBank = await db.collection('employees').findOne({ _id: d })
     check(!noBank.bankVerified, 'a person with no bank details is left alone')
+
+    // ── proof of the check: what it was compared with, and a photo or PDF of it
+    const eve = await person('Eve')
+    check((await call('PATCH', `/employees/${eve}/bank`, owner, { bankName, bankAccountNo: '5555666677' })).status === 200, 'owner enters Eve')
+    const upload = async (token, id, name, type, bytes) => { const f = new FormData(); f.append('file', new Blob([bytes], { type }), name); const r = await fetch(API + `/employees/${id}/bank/proof`, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: f }); const j = await r.json().catch(() => ({})); return { status: r.status, data: j.data, body: j } }
+    check((await call('POST', `/employees/${eve}/bank/verify`, dev, { checkedAgainst: 'banana' })).status === 400, 'a made-up "checked against" is refused')
+    check((await upload(hr, eve, 'letter.pdf', 'application/pdf', Buffer.from('%PDF-1.4'))).status === 403, 'HR cannot add proof')
+    check((await upload(dev, eve, 'notes.txt', 'text/plain', Buffer.from('x'))).status === 400, 'a text file is refused as proof')
+    check((await upload(dev, eve, 'big.pdf', 'application/pdf', Buffer.alloc(5 * 1024 * 1024 + 5))).status === 400, 'a file over 5 MB is refused')
+    const pr = await upload(dev, eve, 'bank-letter.pdf', 'application/pdf', Buffer.from('%PDF-1.4 letter'))
+    check(pr.status === 201 && pr.data.name === 'bank-letter.pdf', `the second Payroll admin adds the bank letter (${pr.status})`)
+    const ver = await call('POST', `/employees/${eve}/bank/verify`, dev, { checkedAgainst: 'bank_letter', note: 'Stanbic letter dated Dec' })
+    check(ver.status === 200 && ver.data.bankVerified === true, 'and marks the details as checked, saying what they were compared with')
+    const seen = (await call('GET', `/employees/${eve}`, owner)).data
+    check(seen.bankCheckedAgainst === 'bank_letter' && seen.bankCheckNote === 'Stanbic letter dated Dec' && seen.bankProofs.length === 1, 'a Payroll admin sees what it was checked against and the proof')
+    check(!JSON.stringify(seen.bankProofs).includes('bank-proof/'), 'the storage path is never sent out')
+    const hrView = (await call('GET', `/employees/${eve}`, hr)).data
+    check(hrView.bankCheckedAgainst === undefined && hrView.bankProofs === undefined, 'HR does not see the evidence')
+    check((await call('GET', `/employees/${eve}/bank/proof/${pr.data.id}`, hr)).status === 403, 'HR cannot open the proof')
+    const link = await call('GET', `/employees/${eve}/bank/proof/${pr.data.id}`, owner)
+    check(link.status === 200 && typeof link.data.url === 'string', 'a Payroll admin opens it with a short-lived link')
+    check((await db.collection('audit_logs').countDocuments({ tenantId, entityId: eve, action: 'BANK_DETAILS_VERIFIED', 'newValue.checkedAgainst': 'bank_letter', 'newValue.proofFiles': 1 })) === 1, 'the audit record says what it was checked against and how many files')
+    for (let i = 0; i < 2; i++) await upload(dev, eve, `more${i}.pdf`, 'application/pdf', Buffer.from('%PDF-' + i))
+    check((await upload(dev, eve, 'fourth.pdf', 'application/pdf', Buffer.from('%PDF'))).status === 409, 'at most 3 proof files for one account')
+    // changing the account number retires the old check and proof
+    check((await call('PATCH', `/employees/${eve}/bank`, owner, { bankName, bankAccountNo: '5555666688' })).status === 200, 'the account number is changed')
+    const after = (await call('GET', `/employees/${eve}`, owner)).data
+    check(after.bankVerified === false && !after.bankCheckedAgainst && after.bankProofs.length === 0, 'verification, the "checked against" and the old proof all reset')
+    // verify all records what it was checked against too
+    const vall = await call('POST', '/employees/bank/verify-all', dev, { checkedAgainst: 'statement' })
+    check(vall.status === 200 && vall.data.verified >= 1 && vall.data.skippedOwn === 0, 'verify all accepts what the batch was checked against')
+    check((await db.collection('employees').findOne({ _id: eve })).bankCheckedAgainst === 'statement', '... and stores it')
   } finally {
     if (tenantId) for (const col of await db.listCollections().toArray()) await db.collection(col.name).deleteMany({ tenantId }).catch(() => {})
     await mongoose.disconnect()
