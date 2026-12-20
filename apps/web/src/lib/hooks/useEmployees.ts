@@ -161,6 +161,15 @@ export function useVerifyBank(id: string) {
   })
 }
 
+// Verify every unchecked bank detail at once (a Payroll admin; not the ones you entered yourself)
+export function useVerifyAllBanks() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async () => (await api.post('/employees/bank/verify-all')).data.data as { verified: number; skippedOwn: number },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['payroll-precheck'] }); qc.invalidateQueries({ queryKey: ['employee'] }) },
+  })
+}
+
 export function useReinstateEmployee() {
   const qc = useQueryClient()
   return useMutation({

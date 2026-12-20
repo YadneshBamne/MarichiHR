@@ -3,6 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import api from '../../lib/api'
 import { useCycle, useCycleAction, usePrecheck, useReview } from '../../lib/hooks/usePayroll'
+import { useVerifyAllBanks } from '../../lib/hooks/useEmployees'
 import { useAuth } from '../../contexts/AuthContext'
 import Modal from '../../components/ui/Modal'
 import Icon from '../../components/ui/Icon'
@@ -83,7 +84,7 @@ export default function CycleDetailPage() {
       <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
         {head(locked ? 2 : 1, locked ? 'Calculate the pay' : 'Get ready', locked ? (cycle.offCycle ? 'An extra payment run pays only the items you add to it. Add them in the "Extra items" tab, then calculate.' : 'Everything below is checked from your records. Fix what you can first, then calculate. Calculating again later is always possible.') : 'Check the list, then lock attendance so nobody changes a day after pay is worked out.')}
         <div style={{ display: 'grid', gap: 8 }}>
-          {precheck.data?.items.map((it: any) => <Check key={it.key} it={it} />)}
+          {precheck.data?.items.map((it: any) => <Check key={it.key} it={it} canVerify={canAct} />)}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           {!locked && btn('Lock attendance', () => ask('lock-attendance', 'Lock attendance?', 'Nobody can change attendance for this pay period after this. You can still calculate pay as often as you like.', 'Lock attendance'), { primary: true })}
@@ -221,8 +222,10 @@ export default function CycleDetailPage() {
 }
 
 // One line of the "get ready" list: a tick when fine, a mark when it needs a look, with the people behind it
-function Check({ it }: { it: any }) {
+function Check({ it, canVerify }: { it: any; canVerify?: boolean }) {
   const [open, setOpen] = useState(false)
+  const verifyAll = useVerifyAllBanks()
+  const [note, setNote] = useState('')
   const bad = it.status === 'check'
   return (
     <div style={{ display: 'grid', gap: 4 }}>
@@ -233,6 +236,8 @@ function Check({ it }: { it: any }) {
           <div className="dim" style={{ fontSize: 13 }}>{it.summary}</div>
           {it.people.length > 0 && <button className="link" style={{ fontSize: 12 }} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'} {it.count > it.people.length ? `first ${it.people.length} of ${it.count}` : `${it.count}`} {it.count === 1 ? 'person' : 'people'}</button>}
           {open && <div style={{ fontSize: 13, marginTop: 4 }}>{it.people.map((p: any) => <Link key={p.id} to={`/employees/${p.id}`} style={{ marginRight: 12, display: 'inline-block' }}>{p.name}{p.detail ? ` (${p.detail})` : ''}</Link>)}</div>}
+          {bad && canVerify && it.key === 'bank_verified' && <button className="btn btn-primary btn-sm" style={{ marginTop: 6 }} disabled={verifyAll.isPending} onClick={() => { if (window.confirm('Mark the bank details of all ' + it.count + ' people as checked? Do this only after you have compared them with the source. Details you entered yourself are skipped: another Payroll admin must check those.')) verifyAll.mutate(undefined, { onSuccess: (r) => setNote(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped because you entered them' : '') + '.'), onError: () => setNote('That did not work. Please try again.') }) }}>{verifyAll.isPending ? 'Verifying…' : 'Verify all'}</button>}
+          {note && <div className="pill ok" style={{ marginTop: 6, textTransform: 'none', whiteSpace: 'normal' }}>{note}</div>}
           {bad && it.fix && <Link to={it.fix.path} className="link" style={{ fontSize: 12, marginLeft: it.people.length ? 10 : 0 }}>{it.fix.label} →</Link>}
         </div>
       </div>

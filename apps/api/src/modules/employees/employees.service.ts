@@ -383,6 +383,15 @@ export const employeeService = {
     return toSafeEmployee(updated)
   },
 
+  async verifyAllBanks(tenantId: string, userId: string) {
+    const pending = await prisma.employee.findMany({ where: { tenantId, active: true, bankVerified: false, bankName: { not: null }, bankAccountNo: { not: null } }, select: { id: true } })
+    let verified = 0, skippedOwn = 0
+    for (const p of pending) {
+      try { await employeeService.verifyBank(p.id, tenantId, userId); verified++ } catch (e: any) { if (e?.statusCode === 403 || e?.status === 403) skippedOwn++; else throw e }
+    }
+    return { verified, skippedOwn }
+  },
+
   async verifyBank(id: string, tenantId: string, userId: string) {
     const employee = await prisma.employee.findFirst({ where: { id, tenantId } })
     if (!employee) throw new AppError('Employee not found', 404)

@@ -130,6 +130,11 @@ export const employeeController = {
     res.json({ success: true, data: employee })
   }),
 
+  verifyAllBanks: asyncHandler(async (req: Request, res: Response) => {
+    const { tenantId, userId } = req.user!
+    res.json({ success: true, data: await employeeService.verifyAllBanks(tenantId, userId) })
+  }),
+
   archive: asyncHandler(async (req: Request, res: Response) => {
     const { tenantId, userId } = req.user!
     await inScope(req, req.params['id'] as string)

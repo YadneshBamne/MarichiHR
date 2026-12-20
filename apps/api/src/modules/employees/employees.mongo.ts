@@ -361,6 +361,24 @@ export const employeeService = {
     return toSafeEmployee(ser(updated))
   },
 
+  // Verify every unchecked bank detail in one go. Same rule as one at a time: not the ones this person entered themselves.
+  async verifyAllBanks(tenantId: string, userId: string) {
+    const pending: any[] = await Employee.find({ tenantId, active: true, bankVerified: { $ne: true }, bankName: { $nin: [null, ''] }, bankAccountNo: { $nin: [null, ''] } }).select('_id bankName').lean()
+    if (!pending.length) return { verified: 0, skippedOwn: 0 }
+    const ids = pending.map((p) => String(p._id))
+    const writes: any[] = await AuditLog.aggregate([
+      { $match: { tenantId, entityType: 'employee', action: 'BANK_DETAILS_UPDATED', entityId: { $in: ids } } },
+      { $sort: { createdAt: -1 } }, { $group: { _id: '$entityId', userId: { $first: '$userId' } } },
+    ])
+    const mine = new Set(writes.filter((w) => w.userId === userId).map((w) => String(w._id)))
+    const ok = pending.filter((p) => !mine.has(String(p._id)))
+    if (ok.length) {
+      await Employee.updateMany({ tenantId, _id: { $in: ok.map((p) => String(p._id)) } }, { $set: { bankVerified: true, bankVerifiedBy: userId, bankVerifiedAt: new Date() } })
+      for (let i = 0; i < ok.length; i += 25) await Promise.all(ok.slice(i, i + 25).map((p) => audit({ tenantId, userId, action: 'BANK_DETAILS_VERIFIED', entityType: 'employee', entityId: String(p._id), newValue: { bankName: p.bankName, bulk: true } })))
+    }
+    return { verified: ok.length, skippedOwn: pending.length - ok.length }
+  },
+
   // Terminate without the Exits app: last working day and reason, and a new manager for anyone who reports to this person.
   // Not yourself, not the last administrator. The login is switched off (and stays off if the person is reinstated).
   async archive(id: string, tenantId: string, archivedBy: string, reason: string, opts: { newManagerId?: string; lastWorkingDay?: string } = {}) {

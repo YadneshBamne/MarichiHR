@@ -4,6 +4,7 @@ import api from '../../lib/api'
 import Icon from '../../components/ui/Icon'
 import { useToast } from '../../components/ui/Toast'
 import { useAuth } from '../../contexts/AuthContext'
+import { useVerifyAllBanks } from '../../lib/hooks/useEmployees'
 import { parseCsv } from './ImportEmployeesPage'
 
 // Spreadsheet imports for people already in the company (matched by employee ID or work email). All or nothing.
@@ -19,6 +20,7 @@ const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 export default function DataImportCard() {
   const toast = useToast()
   const { hasRole } = useAuth()
+  const verifyAll = useVerifyAllBanks()
   const [type, setType] = useState<T>('leave_balances')
   const [rows, setRows] = useState<Record<string, string>[]>([])
   const [fileName, setFileName] = useState('')
@@ -65,6 +67,12 @@ export default function DataImportCard() {
         <button className="btn btn-ghost btn-sm" disabled={!rows.length || run.isPending} onClick={() => run.mutate(true)}>Check file</button>
         <button className="btn btn-primary btn-sm" disabled={!result?.dryRun || errors.length > 0 || run.isPending} onClick={() => run.mutate(false)}>Import</button>
       </div>
+      {type === 'bank_details' && hasRole('payroll_admin') && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button className="btn btn-ghost btn-sm" disabled={verifyAll.isPending} onClick={() => { if (window.confirm('Mark every unchecked bank detail as checked? Do this only after you have compared them with the source. Details you entered yourself are skipped.')) verifyAll.mutate(undefined, { onSuccess: (r) => toast(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped (you entered them)' : '')), onError: (e) => toast(errMsg(e), 'error') }) }}>{verifyAll.isPending ? 'Verifying…' : 'Verify all bank details'}</button>
+          <span className="dim" style={{ fontSize: 12 }}>Payroll admins only. A different person from the one who entered the details.</span>
+        </div>
+      )}
       {result && (done ? <span className="pill ok" style={{ justifySelf: 'start' }}>{result.created} imported</span>
         : errors.length ? <div style={{ overflowX: 'auto' }}>
           <p style={{ marginBottom: 8 }}><span className="pill danger">{errors.length} row{errors.length > 1 ? 's' : ''} to fix</span> <span className="dim" style={{ fontSize: 13 }}>Nothing was imported.</span></p>
