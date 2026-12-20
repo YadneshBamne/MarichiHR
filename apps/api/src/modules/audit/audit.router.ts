@@ -1,3 +1,4 @@
+import { formulaSafe } from '../../shared/utils/csv'
 import { Router } from 'express'
 import { z } from 'zod'
 import { Prisma } from '@prisma/client'
@@ -14,7 +15,7 @@ const Query = z.object({
   query: z.object({
     from: date.optional(), to: date.optional(),
     userId: z.string().uuid().optional(), entityType: z.string().max(60).optional(), entityId: z.string().max(60).optional(),
-    action: z.string().max(80).optional(), cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(100).optional(),
+    action: z.string().max(80).optional(), part: z.coerce.number().int().min(1).max(500).optional(), cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(100).optional(),
   }),
 })
 
@@ -22,7 +23,10 @@ const Query = z.object({
 const SECRET = /password|secret|token|accountno|bankaccount(?!last4)|mfa(?!enabled)/i
 // Pay figures are for Payroll and Compliance only: HR reads this log too, and must not be able to work out anyone's salary from it
 const PAY = /wage|ctc|salary(?!structure)|arrear|increase|amount|^from$|^to$|changepct/i
-const redactFor = (hidePay: boolean) => { const f = (v: unknown): unknown => Array.isArray(v) ? v.map(f) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, SECRET.test(k) || (hidePay && PAY.test(k)) ? '••••' : f(x)])) : v; return f }
+// For anyone who may not see pay, every NUMBER in the log is hidden (any module might log a total, a rate or a bonus) except counts, days, years and similar harmless ones
+const SAFE_NUMBER = /^(count|cases|rows|days|version|year|years|month|page|limit|quota|attempts|size|sequence|order|level|step|olderThanYears|retentionYears|revisions|people|columns|logins?Ended|reminders|leaveRecounted|absencesCleared|posted|skipped|n|port|attempt|index|part|holidays|documents|files)$|(Count|Days|Years|Months)$/
+const NUMERIC_TEXT = /^-?\d+(\.\d+)?$/
+const redactFor = (hidePay: boolean) => { const f = (v: unknown, key = ''): unknown => Array.isArray(v) ? v.map((x) => f(x, key)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, SECRET.test(k) || (hidePay && PAY.test(k)) ? '••••' : f(x, k)])) : hidePay && ((typeof v === 'number') || (typeof v === 'string' && NUMERIC_TEXT.test(v))) && !SAFE_NUMBER.test(key) ? '••••' : v; return (v: unknown) => f(v) }
 const canSeePay = (roles: string[]) => roles.some((r) => r === 'payroll_admin' || r === 'compliance_officer')
 
 // Field-level before/after; values that aren't objects are shown whole
@@ -68,13 +72,13 @@ async function labels(tenantId: string, rows: { entityType: string; entityId: st
   return out
 }
 
-async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number, roles: string[]) {
+async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number, roles: string[], skip = 0) {
   const redact = redactFor(!canSeePay(roles))
   const rows = await prisma.auditLog.findMany({
     where: where(tenantId, q),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: take + 1,
-    ...(q.cursor && { cursor: { id: q.cursor }, skip: 1 }),
+    ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : skip ? { skip } : {}),
   })
   const more = rows.length > take
   const list = rows.slice(0, take)
@@ -94,8 +98,9 @@ async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: n
   }
 }
 
-const csvCell = (v: unknown) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+const csvCell = (v: unknown) => { const s = formulaSafe(v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
 
+const EXPORT_ROWS = 5000
 export const auditRouter = Router()
 auditRouter.use(authenticate, requirePermission('audit:read'))
 
@@ -116,12 +121,24 @@ auditRouter.get('/facets', asyncHandler(async (req, res) => {
   res.json({ success: true, data: { entityTypes: types.map((t) => t.entityType), actions: actions.map((a) => a.action), users: names } })
 }))
 
+// Is the log intact? (MongoDB API: entries are sealed in a hash chain every few minutes)
+auditRouter.get('/verify', asyncHandler(async (req, res) => {
+  if (process.env.DB_PROVIDER !== 'mongo') return res.json({ success: true, data: { supported: false } })
+  const r = await (await import('./audit-chain.mongo')).verifyAudit(req.user!.tenantId)
+  res.json({ success: true, data: { supported: true, retentionYears: 7, ...r } })
+}))
 auditRouter.get('/export', validate(Query), asyncHandler(async (req, res) => {
-  const { items } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, 5000, req.user!.roleIds)
+  const part = Number((req.query as any).part) || 1
+  const { items, nextCursor } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, EXPORT_ROWS, req.user!.roleIds, (part - 1) * EXPORT_ROWS)
   const lines = [['Time (UTC)', 'Who', 'Action', 'Area', 'Record', 'Record id', 'Changes', 'IP'].join(',')]
   for (const r of items) lines.push([r.at.toISOString(), r.user?.name ?? 'System', r.action, r.entityType, r.entity ?? '', r.entityId, r.changes.map((c) => `${c.field}: ${JSON.stringify(c.from)} -> ${JSON.stringify(c.to)}`).join('; '), r.ipAddress ?? ''].map(csvCell).join(','))
   await prisma.auditLog.create({ data: { tenantId: req.user!.tenantId, userId: req.user!.userId, action: 'AUDIT_LOG_EXPORTED', entityType: 'audit_log', entityId: req.user!.tenantId, newValue: { rows: items.length, filters: req.query as any } } })
+  // a file that does not hold everything says so, in the file and in the response, and names the next part
+  if (nextCursor) lines.push(csvCell(`NOT COMPLETE: this file holds part ${part} (${EXPORT_ROWS} entries). More entries match. Export part ${part + 1}, or narrow the dates.`))
+  res.setHeader('X-Export-More', nextCursor ? 'true' : 'false')
+  res.setHeader('X-Export-Part', String(part))
+  res.setHeader('Access-Control-Expose-Headers', 'X-Export-More, X-Export-Part')
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-  res.setHeader('Content-Disposition', `attachment; filename="audit-log-${new Date().toISOString().slice(0, 10)}.csv"`)
+  res.setHeader('Content-Disposition', `attachment; filename="audit-log-${new Date().toISOString().slice(0, 10)}${part > 1 || nextCursor ? `-part-${part}` : ''}.csv"`)
   res.send('﻿' + lines.join('\r\n'))
 }))

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useConfirm } from '../../components/ui/useConfirm'
 import api from '../../lib/api'
 import PageHeader from '../../components/ui/PageHeader'
 import Icon from '../../components/ui/Icon'
@@ -27,6 +28,9 @@ export default function ReportBuilderPage() {
   const masters = useMasters()
   const { data: fields = [] } = useQuery({ queryKey: ['builder-fields'], queryFn: async () => (await api.get('/reports/builder/fields')).data.data as Field[] })
   const { data: saved } = useQuery({ queryKey: ['builder-saved', id], queryFn: async () => (await api.get(`/reports/builder/saved/${id}`)).data.data as Def, enabled: !!id })
+  const { data: list = [] } = useQuery({ queryKey: ['builder-saved'], queryFn: async () => (await api.get('/reports/builder/saved')).data.data as { id: string; mine: boolean; ownerName: string | null }[] })
+  const theirs = id ? list.find((x) => x.id === id && !x.mine) : undefined // someone else's report: view and copy, not change
+  const { ask, dialog } = useConfirm()
   const [def, setDef] = useState<Def>(EMPTY)
   useEffect(() => { if (saved) setDef({ name: saved.name, columns: saved.columns, groupBy: saved.groupBy, filters: { ...saved.filters, status: saved.filters.status ?? 'active' } }) }, [saved])
   const [report, setReport] = useState<Report | null>(null)
@@ -40,6 +44,7 @@ export default function ReportBuilderPage() {
     onSuccess: (res) => { toast('Report saved'); qc.invalidateQueries({ queryKey: ['builder-saved'] }); if (!id) navigate(`/reports/builder/${res.data.data.id}`, { replace: true }) },
     onError: (e) => toast(errMsg(e), 'error'),
   })
+  const copy = useMutation({ mutationFn: async () => (await api.post(`/reports/builder/saved/${id}/copy`)).data.data, onSuccess: (r) => { toast('Your own copy is ready'); qc.invalidateQueries({ queryKey: ['builder-saved'] }); navigate(`/reports/builder/${r.id}`) }, onError: (e) => toast(errMsg(e), 'error') })
   const archive = useMutation({ mutationFn: () => api.delete(`/reports/builder/saved/${id}`), onSuccess: () => { toast('Report removed'); qc.invalidateQueries({ queryKey: ['builder-saved'] }); navigate('/reports') } })
   const exportCsv = async () => {
     try {
@@ -53,11 +58,14 @@ export default function ReportBuilderPage() {
 
   return (
     <div>
+      {dialog}
+      {theirs && <p className="well" style={{ padding: 12, margin: '0 0 12px', fontSize: 13 }}>This report belongs to {theirs.ownerName ?? 'someone else'}. You can run and export it, but to change it make your own copy.</p>}
       <PageHeader title={id ? def.name || 'Report' : 'Build a report'} sub="Choose columns and filters for an employee report. Save it to run again or export."
         actions={<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <Link to="/reports" className="btn btn-ghost btn-sm"><Icon name="chevronLeft" size={14} /> Reports</Link>
           {id && <button className="btn btn-ghost btn-sm" onClick={exportCsv}><Icon name="download" size={14} /> Export CSV</button>}
-          {id && <button className="btn btn-ghost btn-sm" onClick={() => confirm('Remove this report?') && archive.mutate()}>Remove</button>}
+          {theirs && <button className="btn btn-honey btn-sm" disabled={copy.isPending} onClick={() => copy.mutate()}>Make my own copy</button>}
+          {id && !theirs && <button className="btn btn-ghost btn-sm" onClick={() => ask({ title: 'Remove this report?', message: 'It disappears for everyone who can see it.', confirm: 'Remove', danger: true }, () => archive.mutate())}>Remove</button>}
         </div>} />
       <div className="dgrid">
         <section className="card span-4" style={{ padding: 18, display: 'grid', gap: 14, alignContent: 'start' }}>
@@ -98,7 +106,7 @@ export default function ReportBuilderPage() {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn btn-ghost" disabled={!def.columns.length || preview.isPending} onClick={() => preview.mutate()}>{preview.isPending ? 'Running…' : 'Preview'}</button>
-            <button className="btn btn-primary" disabled={!def.columns.length || def.name.trim().length < 2 || save.isPending} onClick={() => save.mutate()}>{id ? 'Save changes' : 'Save report'}</button>
+            <button className="btn btn-primary" disabled={!def.columns.length || def.name.trim().length < 2 || save.isPending || !!theirs} onClick={() => save.mutate()}>{id ? 'Save changes' : 'Save report'}</button>
           </div>
         </section>
       </div>

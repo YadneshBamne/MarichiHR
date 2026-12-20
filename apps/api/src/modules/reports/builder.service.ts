@@ -90,7 +90,7 @@ function loadEmployees(tenantId: string, f: Definition['filters'], withPay: bool
   return prisma.employee.findMany({
     where: {
       tenantId,
-      ...(f.status === 'active' && { active: true }), ...(f.status === 'exited' && { active: false, exitDate: { not: null } }),
+      ...(f.status === 'active' && { active: true }), ...(f.status === 'exited' && { active: false }),
       ...(f.departmentIds?.length && { orgUnitId: { in: f.departmentIds } }), ...(f.locationIds?.length && { workLocationId: { in: f.locationIds } }),
       ...(f.employmentTypes?.length && { employmentType: { in: f.employmentTypes } }),
       ...((f.hiredFrom || f.hiredTo) && { hireDate: { ...(f.hiredFrom && { gte: new Date(`${f.hiredFrom}T00:00:00Z`) }), ...(f.hiredTo && { lte: new Date(`${f.hiredTo}T00:00:00Z`) }) } }),
@@ -115,6 +115,11 @@ async function validateDef(user: AccessUser, def: Definition) {
   if (unknown.length) throw new AppError(`Unknown or not allowed column${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`, 400)
   if (def.groupBy && !fields[def.groupBy]?.groupable) throw new AppError(`Cannot group by ${def.groupBy}`, 400)
   return fields
+}
+
+// A saved report belongs to the person who made it: only they (or a System admin) change or remove it; everyone else can copy it
+function assertOwner(user: AccessUser, r: { createdBy?: string | null }) {
+  if (r.createdBy && r.createdBy !== user.userId && !user.roleIds.includes('system_admin')) throw new AppError('This report belongs to someone else. Make your own copy to change it.', 403, 'NOT_YOUR_REPORT')
 }
 
 export const reportBuilder = {
@@ -156,7 +161,10 @@ export const reportBuilder = {
 
   async list(user: AccessUser) {
     assertBuilder(user)
-    return prisma.savedReport.findMany({ where: { tenantId: user.tenantId, active: true }, orderBy: { name: 'asc' } })
+    const rows = await prisma.savedReport.findMany({ where: { tenantId: user.tenantId, active: true }, orderBy: { name: 'asc' } })
+    const owners = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdBy).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })
+    const nm = new Map(owners.map((o) => [o.id, o.fullName]))
+    return rows.map((r) => ({ ...r, mine: r.createdBy === user.userId, ownerName: nm.get(r.createdBy as string) ?? null }))
   },
 
   async get(user: AccessUser, id: string) {
@@ -171,16 +179,28 @@ export const reportBuilder = {
     await validateDef(user, def)
     const data = { name: def.name, columns: def.columns, groupBy: def.groupBy ?? null, filters: def.filters }
     if (id) {
-      await reportBuilder.get(user, id)
-      return prisma.savedReport.update({ where: { id }, data })
+      await assertOwner(user, await reportBuilder.get(user, id))
+      await prisma.savedReport.updateMany({ where: { id, tenantId: user.tenantId }, data })
+      return reportBuilder.get(user, id)
     }
     return prisma.savedReport.create({ data: { ...data, tenantId: user.tenantId, createdBy: user.userId } })
   },
 
+  // Someone else's saved report: make a copy of your own (checked against what you may see)
+  async copy(user: AccessUser, id: string) {
+    assertBuilder(user)
+    const r = await reportBuilder.get(user, id)
+    const allowed = await fieldsFor(user)
+    const columns = r.columns.filter((c: string) => allowed[c])
+    if (!columns.length) throw new AppError('None of this report’s columns are available to you', 403)
+    return reportBuilder.save(user, { name: `Copy of ${r.name}`.slice(0, 80), columns, groupBy: r.groupBy && allowed[r.groupBy] ? r.groupBy : null, filters: BuilderDefinition.shape.filters.parse(r.filters) } as any)
+  },
+
   async archive(user: AccessUser, id: string) {
-    await reportBuilder.get(user, id)
-    await prisma.savedReport.update({ where: { id }, data: { active: false } })
-    return { archived: true }
+    const r = await reportBuilder.get(user, id)
+    await assertOwner(user, r)
+    await prisma.savedReport.updateMany({ where: { id, tenantId: user.tenantId }, data: { active: false } })
+    return { archived: true, name: r.name }
   },
 
   // A saved report is run with the viewer's own permissions: salary columns drop out for someone without salary access

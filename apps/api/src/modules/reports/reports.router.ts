@@ -1,3 +1,4 @@
+import { formulaSafe } from '../../shared/utils/csv'
 import { Router } from 'express'
 import { z } from 'zod'
 import { authenticate } from '../../middleware/auth.middleware'
@@ -21,7 +22,7 @@ const Run = z.object({
 
 const find = (key: string) => { const r = REPORTS[key]; if (!r) throw new AppError('Report not found', 404); return r }
 const hhmmss = (h: number) => { const t = Math.round(h * 3600); return `${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` }
-const cell = (v: unknown, type?: string) => { const s = v == null ? '' : type === 'hours' ? hhmmss(Number(v)) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+const cell = (v: unknown, type?: string) => { const s = formulaSafe(v == null ? '' : type === 'hours' ? hhmmss(Number(v)) : String(v)); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
 const toCsv = (r: Report) => [r.columns.map((c) => cell(c.label)).join(','), ...r.rows.map((row) => r.columns.map((c) => cell(row[c.key], c.type)).join(','))].join('\r\n')
 
 export const reportsRouter = Router()
@@ -49,6 +50,9 @@ reportsRouter.get('/kpis', validate(z.object({ query: z.object({ days: z.coerce.
 }))
 // Report builder: fields, preview, saved reports (declared before /:key)
 const Id = z.object({ params: z.object({ id: z.string().uuid() }) })
+// Previews and runs are recorded too (who looked at what, how many rows, which columns): never the values
+const audit = (req: any, action: string, entityId: string, v: Record<string, unknown>) => prisma.auditLog.create({ data: { tenantId: req.user!.tenantId, userId: req.user!.userId, action, entityType: 'report', entityId, newValue: v as any } })
+const ran = (req: any, kind: string, entityId: string, report: Report) => audit(req, 'REPORT_RUN', entityId, { kind, title: report.title, rows: report.rows.length, columns: report.columns.map((c) => c.key) })
 const csvOf = async (req: any, res: any, report: Report, name: string, entityId: string) => {
   await prisma.auditLog.create({ data: { tenantId: req.user!.tenantId, userId: req.user!.userId, action: 'REPORT_EXPORTED', entityType: 'report', entityId, newValue: { rows: report.rows.length, columns: report.columns.map((c) => c.key) } } })
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
@@ -56,19 +60,23 @@ const csvOf = async (req: any, res: any, report: Report, name: string, entityId:
   res.send('﻿' + toCsv(report))
 }
 reportsRouter.get('/builder/fields', asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.fields(req.user!) }) }))
-reportsRouter.post('/builder/preview', validate(z.object({ body: BuilderDefinition })), asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.run(req.user!, req.body) }) }))
+reportsRouter.post('/builder/preview', validate(z.object({ body: BuilderDefinition })), asyncHandler(async (req, res) => { const r = await reportBuilder.run(req.user!, req.body); await ran(req, 'preview', 'builder', r); res.json({ success: true, data: r }) }))
 reportsRouter.get('/builder/saved', asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.list(req.user!) }) }))
-reportsRouter.post('/builder/saved', validate(z.object({ body: BuilderDefinition })), asyncHandler(async (req, res) => { res.status(201).json({ success: true, data: await reportBuilder.save(req.user!, req.body) }) }))
+reportsRouter.post('/builder/saved', validate(z.object({ body: BuilderDefinition })), asyncHandler(async (req, res) => { const r: any = await reportBuilder.save(req.user!, req.body); await audit(req, 'REPORT_SAVED', r.id, { name: r.name, columns: r.columns }); res.status(201).json({ success: true, data: r }) }))
 reportsRouter.get('/builder/saved/:id', validate(Id), asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.get(req.user!, String(req.params.id)) }) }))
-reportsRouter.put('/builder/saved/:id', validate(Id.extend({ body: BuilderDefinition })), asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.save(req.user!, req.body, String(req.params.id)) }) }))
-reportsRouter.delete('/builder/saved/:id', validate(Id), asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.archive(req.user!, String(req.params.id)) }) }))
-reportsRouter.get('/builder/saved/:id/run', validate(Id), asyncHandler(async (req, res) => { res.json({ success: true, data: await reportBuilder.runSaved(req.user!, String(req.params.id)) }) }))
+reportsRouter.put('/builder/saved/:id', validate(Id.extend({ body: BuilderDefinition })), asyncHandler(async (req, res) => { const r: any = await reportBuilder.save(req.user!, req.body, String(req.params.id)); await audit(req, 'REPORT_SAVED', r.id, { name: r.name, columns: r.columns }); res.json({ success: true, data: r }) }))
+reportsRouter.delete('/builder/saved/:id', validate(Id), asyncHandler(async (req, res) => { const r = await reportBuilder.archive(req.user!, String(req.params.id)); await audit(req, 'REPORT_REMOVED', String(req.params.id), { name: r.name }); res.json({ success: true, data: r }) }))
+reportsRouter.post('/builder/saved/:id/copy', validate(Id), asyncHandler(async (req, res) => { const r: any = await reportBuilder.copy(req.user!, String(req.params.id)); await audit(req, 'REPORT_SAVED', r.id, { name: r.name, copiedFrom: String(req.params.id) }); res.status(201).json({ success: true, data: r }) }))
+reportsRouter.get('/builder/saved/:id/run', validate(Id), asyncHandler(async (req, res) => { const r = await reportBuilder.runSaved(req.user!, String(req.params.id)); await ran(req, 'saved', String(req.params.id), r); res.json({ success: true, data: r }) }))
 reportsRouter.get('/builder/saved/:id/export', validate(Id), asyncHandler(async (req, res) => {
   const report = await reportBuilder.runSaved(req.user!, String(req.params.id))
   await csvOf(req, res, report, report.title, String(req.params.id))
 }))
 reportsRouter.get('/:key', validate(Run), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await find(String(req.params.key)).run(req.user!, req.query as any) })
+  const report = await find(String(req.params.key)).run(req.user!, req.query as any)
+  // reports about pay are recorded each time they are opened
+  if (['payroll', 'payroll_consolidated', 'leave_liability', 'expenses'].includes(String(req.params.key))) await ran(req, 'standard', String(req.params.key), report)
+  res.json({ success: true, data: report })
 }))
 reportsRouter.get('/:key/export', validate(Run), asyncHandler(async (req, res) => {
   const key = String(req.params.key)

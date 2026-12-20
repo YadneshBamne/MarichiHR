@@ -149,6 +149,11 @@ export const JOBS: Record<string, { pattern: string; description: string; run: (
     description: 'Helpdesk: tickets resolved for 7 days close by themselves; a ticket past its response target is flagged and HR is told once (MongoDB API)',
     run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/helpdesk/helpdesk.mongo.router').helpdeskMaintenance(t) : 0),
   },
+  'audit-seal': {
+    pattern: '*/10 * * * *',
+    description: 'Audit log: new entries are sealed into a hash chain so any later change or removal is detected; entries older than 7 years are removed (MongoDB API)',
+    run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/audit/audit-chain.mongo').auditChainRun(t) : 0),
+  },
   'grievance-retention': {
     pattern: '40 3 * * *',
     description: 'Grievances: cases closed longer ago than the company keeps them (7 years unless a System admin changed it) are deleted with their messages and files (MongoDB API)',

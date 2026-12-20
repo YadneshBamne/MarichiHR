@@ -36,19 +36,22 @@ export default function AuditPage() {
   const [open, setOpen] = useState<string | null>(null)
   const root = useReveal<HTMLDivElement>(q.isLoading)
 
-  const exportCsv = async () => {
+  const [nextPart, setNextPart] = useState<number | null>(null)
+  const { data: chain } = useQuery({ queryKey: ['audit-verify'], queryFn: async () => (await api.get('/audit/verify')).data.data as { supported: boolean; intact?: boolean; sealed?: number; pending?: number; since?: string | null; retentionYears?: number; problems?: { n: number | null; why: string }[] }, staleTime: 60_000 })
+  const exportCsv = async (part = 1) => {
     try {
-      const r = await api.get('/audit/export', { params, responseType: 'blob' })
+      const r = await api.get('/audit/export', { params: { ...params, part }, responseType: 'blob' })
       const url = URL.createObjectURL(r.data)
-      const a = Object.assign(document.createElement('a'), { href: url, download: `audit-log-${new Date().toISOString().slice(0, 10)}.csv` })
+      const a = Object.assign(document.createElement('a'), { href: url, download: `audit-log-${new Date().toISOString().slice(0, 10)}${part > 1 || r.headers['x-export-more'] === 'true' ? `-part-${part}` : ''}.csv` })
       a.click(); URL.revokeObjectURL(url)
+      if (r.headers['x-export-more'] === 'true') { setNextPart(part + 1); toast(`This file holds only part ${part}. More entries match: export the next part, or narrow the dates.`) } else setNextPart(null)
     } catch { toast('Export failed', 'error') }
   }
 
   return (
     <div ref={root}>
       <PageHeader title="Audit log" sub="Every sensitive change: who made it, when, and what changed"
-        actions={<div style={{ display: 'flex', gap: 6 }}>{f.entityId && <button className="btn btn-honey btn-sm" onClick={() => { setF({ ...f, entityId: '' }); setSp({}) }}><Icon name="x" size={14} /> One record only</button>}<button className="btn btn-ghost btn-sm" onClick={exportCsv}><Icon name="download" size={14} /> Export CSV</button></div>}>
+        actions={<div style={{ display: 'flex', gap: 6 }}>{f.entityId && <button className="btn btn-honey btn-sm" onClick={() => { setF({ ...f, entityId: '' }); setSp({}) }}><Icon name="x" size={14} /> One record only</button>}<button className="btn btn-ghost btn-sm" onClick={() => exportCsv(1)}><Icon name="download" size={14} /> Export CSV</button>{nextPart && <button className="btn btn-honey btn-sm" onClick={() => exportCsv(nextPart)}>Export part {nextPart}</button>}</div>}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginTop: 14 }}>
           <label className="field"><span>From</span><input className="input" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
           <label className="field"><span>To</span><input className="input" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
@@ -57,6 +60,17 @@ export default function AuditPage() {
           <label className="field"><span>Action</span><input className="input" list="audit-actions" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value })} placeholder="e.g. approved" /><datalist id="audit-actions">{facets?.actions.map((a) => <option key={a} value={human(a)} />)}</datalist></label>
         </div>
       </PageHeader>
+
+      {chain?.supported && (
+        <section data-card className="card" style={{ padding: 14, marginBottom: 12, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {chain.intact ? <span className="pill ok">Log intact</span> : <span className="pill danger">Log was changed</span>}
+          <span className="dim" style={{ fontSize: 13 }}>
+            {chain.intact
+              ? `${chain.sealed ?? 0} entries are sealed, so any later change or removal would show here.${chain.pending ? ` ${chain.pending} newer ones are sealed within minutes.` : ''} Entries are kept ${chain.retentionYears} years.`
+              : `${chain.problems?.[0]?.why ?? 'The check found a problem.'}${(chain.problems?.length ?? 0) > 1 ? ` (and ${chain.problems!.length - 1} more)` : ''}. Tell your system administrator.`}
+          </span>
+        </section>
+      )}
 
       <section data-card className="card" style={{ padding: 8 }}>
         {q.isLoading ? <div className="skeleton" style={{ height: 200, borderRadius: 14, margin: 8 }} /> : !items.length ? <p className="dim" style={{ padding: 16 }}>Nothing matches these filters.</p> : (

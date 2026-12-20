@@ -1,3 +1,4 @@
+import { formulaSafe } from '../../shared/utils/csv'
 import { Prisma } from '@prisma/client'
 import { assertMasters, masterLabels } from '../masters/masters.service'
 import { prisma } from '../../infrastructure/database/prisma'
@@ -274,7 +275,7 @@ export const exitsService = {
   async exportCsv(user: AccessUser) {
     const rows = await prisma.employeeExit.findMany({ where: { tenantId: user.tenantId }, include: exitInclude, orderBy: { createdAt: 'desc' } })
     const pay = user.roleIds.includes('payroll_admin')
-    const cell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+    const cell = (v: unknown) => { const s = formulaSafe(v == null ? '' : String(v)); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
     const head = ['Employee', 'Code', 'Type', 'Reason', 'Notice date', 'Last working day', 'Status', 'Sign-offs done', ...(pay ? ['Currency', 'Net payable'] : [])]
     const lines = rows.map((x) => [fullName(x.employee), x.employee.employeeCode, x.exitType, x.reason, ymd(x.noticeDate), ymd(x.lastWorkingDate), x.status, `${x.clearances.filter((c) => c.status === 'cleared').length}/${x.clearances.length}`, ...(pay ? [x.currency ?? '', x.netPayable == null ? '' : Number(x.netPayable)] : [])].map(cell).join(','))
     return [head.map(cell).join(','), ...lines].join('\r\n') + '\r\n'

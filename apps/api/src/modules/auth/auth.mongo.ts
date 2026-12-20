@@ -111,9 +111,14 @@ const LOGIN_MAX_FAILURES = 10
 async function guardLogin(key: string) {
   if ((Number(await soft(() => redis.get(key), null)) || 0) >= LOGIN_MAX_FAILURES) throw new AppError('Too many failed sign-in attempts. Try again in 15 minutes.', 429)
 }
-async function failLogin(key: string, acctKey?: string): Promise<never> {
+// Sign-in trouble on a real account is recorded: a warning at the 5th failure and when the account locks (the 10th); never the password
+async function failLogin(key: string, acctKey?: string, who?: { tenantId: string; userId: string }): Promise<never> {
   await soft(() => redis.multi().incr(key).expire(key, 900).exec(), null)
-  if (acctKey) await soft(() => redis.multi().incr(acctKey).expire(acctKey, 900).exec(), null)
+  if (acctKey) {
+    const r: any = await soft(() => redis.multi().incr(acctKey).expire(acctKey, 900).exec(), null)
+    const n = Number(r?.[0]?.[1] ?? 0)
+    if (who && (n === 5 || n === LOGIN_MAX_FAILURES)) await audit(who.tenantId, who.userId, n === 5 ? 'LOGIN_FAILED_REPEATED' : 'ACCOUNT_LOCKED', 'user', who.userId)
+  }
   throw new AppError('Invalid credentials', 401)
 }
 
@@ -193,12 +198,12 @@ export const authService = {
       for (const u of users) if (await bcrypt.compare(dto.password, u.passwordHash)) right.push(u)
       const tenants: any[] = right.length ? await Tenant.find({ _id: { $in: right.map((u) => u.tenantId) }, active: true }).limit(2).lean() : []
       if (tenants.length > 1) throw new AppError('This email is used in more than one organisation. Enter your organisation to continue.', 400, 'ORG_REQUIRED')
-      if (!tenants.length) return failLogin(guardKey, acctKey)
+      if (!tenants.length) return failLogin(guardKey, acctKey, users.length === 1 ? { tenantId: users[0].tenantId, userId: String(users[0]._id) } : undefined)
       tenant = ser(tenants[0])
     }
     const user = await authRepository.findUserByEmail(email, tenant.id)
     const passwordOk = async (hash: string) => (await bcrypt.compare(dto.password, hash)) || (dto.password !== dto.password.trim() && (await bcrypt.compare(dto.password.trim(), hash)))
-    if (!user || !user.passwordHash || !(await passwordOk(user.passwordHash))) return failLogin(guardKey, acctKey)
+    if (!user || !user.passwordHash || !(await passwordOk(user.passwordHash))) return failLogin(guardKey, acctKey, user ? { tenantId: tenant.id, userId: user.id } : undefined)
     await soft(() => Promise.all([redis.del(guardKey), redis.del(acctKey)]).then(() => 0 as any), 0 as any)
     // A company can require single sign-on; its admins keep their password so a provider outage never locks everyone out
     if ((await ssoPublic(tenant.id)).enforce && !(user.userRoles ?? []).some((r: any) => ['system_admin', 'hr_admin'].includes(r.role?.name ?? r.roleName))) throw new AppError('Your company requires single sign-on. Use the single sign-on button.', 403, 'SSO_REQUIRED')

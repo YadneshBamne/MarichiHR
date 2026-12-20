@@ -1,3 +1,4 @@
+import { formulaSafe } from '../../shared/utils/csv'
 import crypto from 'crypto'
 import { z } from 'zod'
 import { prisma } from '../../infrastructure/database/prisma'
@@ -97,7 +98,7 @@ export async function buildJournal(tenantId: string, cycleId: string): Promise<J
 }
 
 // ─── Formats ─────────────────────────────────────────────────────────────────────────────────────────────
-const csvCell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
+const csvCell = (v: unknown) => { const s = formulaSafe(v == null ? '' : String(v)); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s }
 const csv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n'
 const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const money = (n: number) => n.toFixed(2)
@@ -132,7 +133,7 @@ export const accounting = {
     const newSecret = (b.webhookUrl && !cur.webhookSecret) || b.rotateSecret ? `whsec_${crypto.randomBytes(24).toString('hex')}` : null
     const data = { ...(b.accounts && { accounts: { ...(cur.accounts as object), ...b.accounts } }), ...(b.deductionAccounts && { deductionAccounts: { ...(cur.deductionAccounts as object), ...b.deductionAccounts } }), ...(b.splitBy && { splitBy: b.splitBy }), ...(b.webhookUrl !== undefined && { webhookUrl: b.webhookUrl }), ...(b.autoPush !== undefined && { autoPush: b.autoPush }), ...(newSecret && { webhookSecret: newSecret }) }
     await prisma.accountingSettings.upsert({ where: { tenantId: u.tenantId }, update: data, create: { tenantId: u.tenantId, ...data } })
-    await prisma.auditLog.create({ data: { tenantId: u.tenantId, userId: u.userId, action: 'ACCOUNTING_SETTINGS_UPDATED', entityType: 'accounting_settings', entityId: u.tenantId, newValue: { ...b, rotateSecret: undefined, secretIssued: !!newSecret } } })
+    await prisma.auditLog.create({ data: { tenantId: u.tenantId, userId: u.userId, action: 'ACCOUNTING_SETTINGS_UPDATED', entityType: 'accounting_settings', entityId: u.tenantId, newValue: { ...b, webhookUrl: b.webhookUrl ? (() => { try { const u = new URL(b.webhookUrl); return u.origin + u.pathname } catch { return '(address)' } })() : b.webhookUrl, rotateSecret: undefined, secretIssued: !!newSecret } } })
     return { ...(await accounting.settings(u)), ...(newSecret && { webhookSecret: newSecret }) }
   },
   async export(u: AccessUser, cycleId: string, f: Format) {
