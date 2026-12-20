@@ -142,6 +142,14 @@ payrollExtrasRouter.get('/cycles/:id/precheck', validate(z.object({ params: idp 
       const en = tn.employerNumbers ?? {}, missing = [!en.tpin && 'TPIN', !en.napsa && 'NAPSA employer number', !en.nhima && 'NHIMA employer number'].filter(Boolean) as string[]
       add('employer', 'Your company numbers', missing.length ? `Missing: ${missing.join(', ')}. They are printed on the statutory returns.` : 'TPIN, NAPSA and NHIMA numbers are on file.', 'check', missing.length, [], { label: 'Add them in Settings, Payroll', path: '/settings/payroll' })
     }
+    // Rates payroll uses that nobody has confirmed with the authority yet: say so, in words
+    if (tn?.primaryCountry) {
+      const rows: any[] = await col('statutory_tables').find({ country: tn.primaryCountry, effectiveFrom: { $lte: c.payPeriodEnd } } as any).sort({ effectiveFrom: -1 }).toArray()
+      const latest = new Map<string, any>()
+      for (const r of rows) if (!r.tenantId && !latest.has(r.code)) latest.set(r.code, r)
+      const open = [...latest.values()].filter((r) => r.verified === false && !/WHT|MIN_WAGE|GRATUITY/.test(r.code))
+      add('rates', 'Tax and contribution rates', open.length ? `${open.map((r) => r.name || r.code).join(', ')} ${open.length === 1 ? 'has' : 'have'} not been confirmed with the authority yet. Payslips use the best published figure. Ask your accountant to check it before you pay.` : 'All the rates used are confirmed against the authority.', 'info', open.length, [], { label: 'See the rates and where each comes from', path: '/tax' })
+    }
     const joiners = paid.filter((e) => e.hireDate && e.hireDate >= c.payPeriodStart && e.hireDate <= c.payPeriodEnd)
     add('joiners', 'New people this period', 'They are paid for the days they worked.', 'info', joiners.length, pick(joiners, (e) => `Started ${dstr(e.hireDate)}`))
     const exits: any[] = await col('employee_exits').find({ tenantId, status: { $ne: 'cancelled' }, lastWorkingDate: { $lte: c.payPeriodEnd }, employeeId: { $in: ids } } as any).toArray()

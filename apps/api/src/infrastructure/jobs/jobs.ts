@@ -149,6 +149,11 @@ export const JOBS: Record<string, { pattern: string; description: string; run: (
     description: 'Helpdesk: tickets resolved for 7 days close by themselves; a ticket past its response target is flagged and HR is told once (MongoDB API)',
     run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/helpdesk/helpdesk.mongo.router').helpdeskMaintenance(t) : 0),
   },
+  'statutory-due': {
+    pattern: '30 6 * * *',
+    description: 'Tax returns: reminds Payroll and Compliance three days before, on the day, and weekly once late, until each monthly return is recorded as filed (MongoDB API)',
+    run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/tax/statutory/statutory-due').statutoryDue(t) : 0),
+  },
   'notify-held': {
     pattern: '*/10 * * * *',
     description: 'Notifications: WhatsApp and phone alerts held for quiet hours are sent once the hours end (MongoDB API)',

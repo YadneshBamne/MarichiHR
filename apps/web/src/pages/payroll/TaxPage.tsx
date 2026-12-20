@@ -26,11 +26,11 @@ export default function TaxPage() {
   const staff = STAFF.some((r) => hasRole(r))
   const isPayroll = hasRole('payroll_admin')
   const [tab, setTab] = useState<'return' | 'tables' | 'overrides' | 'filings' | 'statement' | 'declarations' | 'declaration'>(['overrides', 'filings'].includes(new URLSearchParams(window.location.search).get('tab') ?? '') && staff ? (new URLSearchParams(window.location.search).get('tab') as 'overrides' | 'filings') : new URLSearchParams(window.location.search).get('tab') === 'declarations' && isPayroll ? 'declarations' : new URLSearchParams(window.location.search).get('tab') === 'declaration' ? 'declaration' : staff ? 'return' : 'statement')
-  const tabs = [...(staff ? [['return', 'Statutory return'], ['tables', 'Rates & sources'], ['overrides', 'Tax overrides'], ['filings', 'Filings']] : []), ['statement', staff ? 'Annual statements' : 'Annual statement'], ...(isPayroll ? [['declarations', 'Declarations']] : []), ['declaration', 'My declaration']] as [typeof tab, string][]
+  const tabs = [...(staff ? [['return', 'Monthly return'], ['tables', 'Tax rates'], ['overrides', 'Manual tax changes'], ['filings', 'Online filing']] : []), ['statement', staff ? 'Annual statements' : 'Annual statement'], ...(isPayroll ? [['declarations', 'Declarations']] : []), ['declaration', 'My declaration']] as [typeof tab, string][]
   const root = useReveal<HTMLDivElement>(tab)
   return (
     <div ref={root}>
-      <PageHeader title={staff ? 'Tax & compliance' : 'My tax statement'} sub={staff ? 'Statutory returns, the rates payroll uses and where each rate comes from' : 'Your pay, tax and contributions for the year'}>
+      <PageHeader title={staff ? 'Tax & compliance' : 'My tax statement'} sub={staff ? 'Your monthly returns, the tax rates payroll uses, and where each rate comes from. Due dates and the files for NAPSA, NHIMA and ZRA are on each payroll run, under Pay your people.' : 'Your pay, tax and contributions for the year'}>
         {(
           <div style={{ display: 'flex', gap: 6, marginTop: 14, flexWrap: 'wrap' }}>
             {tabs.map(([k, l]) => <button key={k} className={`btn btn-sm ${tab === k ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setTab(k)}>{l}</button>)}

@@ -9,10 +9,12 @@ import { AppError } from '../../../shared/utils/AppError'
 import { decryptField } from '../../../shared/utils/crypto'
 import { AuditLog, Employee, Payslip, PayrollCycle, Tenant } from '../../../infrastructure/mongo/mongo'
 import { BUILDERS, builderFor, StatutoryInput, StatutoryRow } from './index'
+import { dueOn, daysLeft } from './statutory-due'
 
 // The files each authority's portal takes (NAPSA, NHIMA, ZRA, KRA, Nigeria), built from a run's payslips, and the record that someone filed them
 // with the authority's reference number. MongoDB API only. Payroll and Compliance staff only: the files carry national ID numbers and pay.
 export const statutoryRouter = Router()
+
 statutoryRouter.use(authenticate)
 statutoryRouter.use((req, _res, next) => { if (!req.user!.roleIds.some((r: string) => ['payroll_admin', 'compliance_officer'].includes(r))) return next(new AppError('Only Payroll or Compliance staff can use statutory files', 403)); next() })
 
@@ -60,7 +62,9 @@ statutoryRouter.get('/', validate(z.object({ query: idq })), asyncHandler(async 
   const cycleId = String(req.query.cycleId)
   const input = await assemble(tenantId, cycleId)
   const filed: any[] = await col('statutory_filings').find({ tenantId, cycleId } as any).toArray()
+  const periodEnd = new Date(Date.UTC(input.period.year, input.period.month, 0))
   ok(res, BUILDERS.filter((b) => b.country === input.employer.country || b.country === '*').map((b) => ({
+    due: dueOn(periodEnd, b.key).toISOString().slice(0, 10), daysLeft: daysLeft(dueOn(periodEnd, b.key)),
     key: b.key, authority: b.authority, label: b.label, verified: b.verified, source: b.source, notes: b.build(input).notes, problems: b.validate(input),
     filed: (() => { const f = filed.find((x) => x.key === b.key); return f ? { reference: f.reference, filedOn: f.filedOn } : null })(),
   })))

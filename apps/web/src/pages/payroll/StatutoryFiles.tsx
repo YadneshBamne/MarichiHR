@@ -6,7 +6,7 @@ import { downloadCsv } from '../../lib/hooks/usePayroll'
 import { useToast } from '../../components/ui/Toast'
 import { fmtDate } from '../../lib/format'
 
-interface B { key: string; authority: string; label: string; verified: boolean; source: string; notes: string[]; problems: string[]; filed: { reference: string; filedOn: string } | null }
+interface B { due?: string; daysLeft?: number; key: string; authority: string; label: string; verified: boolean; source: string; notes: string[]; problems: string[]; filed: { reference: string; filedOn: string } | null }
 const NUMBERS: [string, string][] = [['tpin', 'Tax number (TPIN / PIN)'], ['napsa', 'NAPSA employer number'], ['nhima', 'NHIMA employer number'], ['wcfcb', 'Workers’ compensation number']]
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 
@@ -28,7 +28,7 @@ export default function StatutoryFiles({ cycleId, canAct }: { cycleId: string; c
         <div key={b.key} style={{ display: 'grid', gap: 4, padding: '10px 0', borderTop: '1px solid var(--line)' }}>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <strong style={{ flex: 1, minWidth: 200 }}>{b.label}</strong>
-            {b.filed ? <span className="pill ok" style={{ textTransform: 'none' }}>Filed {fmtDate(b.filed.filedOn)} · {b.filed.reference}</span> : <span className="pill mute" style={{ textTransform: 'none' }}>Not filed yet</span>}
+            {b.filed ? <span className="pill ok" style={{ textTransform: 'none' }}>Filed {fmtDate(b.filed.filedOn)} · {b.filed.reference}</span> : <span className={'pill ' + (b.daysLeft !== undefined && b.daysLeft < 0 ? 'danger' : b.daysLeft !== undefined && b.daysLeft <= 3 ? 'warn' : 'mute')} style={{ textTransform: 'none' }}>{b.due && b.daysLeft !== undefined ? (b.daysLeft < 0 ? 'Late by ' + -b.daysLeft + ' day' + (b.daysLeft < -1 ? 's' : '') + ' (was due ' + fmtDate(b.due) + ')' : b.daysLeft === 0 ? 'Due today' : b.daysLeft <= 3 ? 'Due in ' + b.daysLeft + ' day' + (b.daysLeft > 1 ? 's' : '') + ' (' + fmtDate(b.due) + ')' : 'Not filed yet · due ' + fmtDate(b.due)) : 'Not filed yet'}</span>}
             <button className="btn btn-ghost btn-sm" onClick={() => downloadCsv(`/tax/statutory/${b.key}/file`, { cycleId }).catch((e) => toast(errMsg(e), 'error'))}>Download file</button>
             {canAct && <button className="btn btn-ghost btn-sm" onClick={() => { setFiling(b); setRef(b.filed?.reference ?? '') }}>{b.filed ? 'Change reference' : 'I filed it'}</button>}
           </div>

@@ -154,7 +154,7 @@ export default function CycleDetailPage() {
           <li><strong>Give the bank your payment file.</strong> <button className="btn btn-primary btn-sm" onClick={() => setShowBank(true)} style={{ marginLeft: 8 }}>Bank file</button></li>
           <li><strong>Send the figures to your accounts.</strong> <button className="btn btn-ghost btn-sm" onClick={() => setShowAcc(true)} style={{ marginLeft: 8 }}>Accounting export</button></li>
           <li><strong>Payslips:</strong> {cycle.payslipsReleasedAt ? `your staff can see them (released ${fmtDate(cycle.payslipsReleasedAt)}).` : <>not released yet. <button className="btn btn-ghost btn-sm" onClick={() => ask('release-payslips', 'Release payslips now?', 'Your staff can see their payslips straight away. Held-back payslips stay hidden.', 'Release payslips')} style={{ marginLeft: 8 }}>Release payslips</button></>}</li>
-          <li><strong>File your returns</strong> with the authorities, then record their reference number.<StatutoryFiles cycleId={id!} canAct={canAct} /></li>
+          <li><strong>File your returns</strong> with the authorities by the date shown (usually the 10th of next month), then record their reference number.<StatutoryFiles cycleId={id!} canAct={canAct} /></li>
           <li>
             <strong>Record that you paid.</strong>{' '}
             {cycle.paidAt ? <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}><span className="pill ok">Paid on {fmtDate(cycle.paidAt)}</span>{cycle.paidAmount != null && (Math.abs(cycle.paidAmount - (cycle.totals?.net ?? 0)) < 0.01 ? <span className="pill ok" style={{ textTransform: 'none' }}>Amount matches the run total</span> : <span className="pill warn" style={{ textTransform: 'none', whiteSpace: 'normal' }}>You paid {money0(cycle.paidAmount, cur)}, the run total is {money0(cycle.totals?.net ?? 0, cur)}: check the difference</span>)}</span> : (
@@ -249,7 +249,7 @@ function Check({ it, canVerify }: { it: any; canVerify?: boolean }) {
           {bad && canVerify && it.key === 'bank_verified' && <button className="btn btn-primary btn-sm" style={{ marginTop: 6 }} disabled={verifyAll.isPending} onClick={() => { setAskError(''); setAsking(true) }}>Verify all</button>}
           <BankCheckModal open={asking} onClose={() => setAsking(false)} title="Mark all bank details as checked" intro={'This marks the bank details of all ' + it.count + ' people as checked. Do it only after you have compared them with documents from the bank. Details you entered yourself are skipped: another Payroll admin must check those.'} busy={verifyAll.isPending} error={askError} onConfirm={(v) => verifyAll.mutate({ checkedAgainst: v.checkedAgainst, note: v.note }, { onSuccess: (r) => { setAsking(false); setNote(r.verified + ' verified' + (r.skippedOwn ? ', ' + r.skippedOwn + ' skipped because you entered them' : '') + '.') }, onError: (e: any) => setAskError(e?.response?.data?.message || 'That did not work. Please try again.') })} />
           {note && <div className="pill ok" style={{ marginTop: 6, textTransform: 'none', whiteSpace: 'normal' }}>{note}</div>}
-          {bad && it.fix && <Link to={it.fix.path} className="link" style={{ fontSize: 12, marginLeft: it.people.length ? 10 : 0 }}>{it.fix.label} →</Link>}
+          {(bad || it.status === 'info') && it.fix && <Link to={it.fix.path} className="link" style={{ fontSize: 12, marginLeft: it.people.length ? 10 : 0 }}>{it.fix.label} →</Link>}
         </div>
       </div>
     </div>
