@@ -31,9 +31,11 @@ expensesRouter.get('/requests/:id', requirePermission('expenses:read'), validate
 expensesRouter.post('/requests/:id/withdraw', requirePermission('expenses:write'), validate(z.object({ params: rid })), asyncHandler(async (req, res) => ok(res, await pre.withdraw(req.user!, String(req.params.id)))))
 expensesRouter.post('/requests/:id/close', validate(z.object({ params: rid, body: z.object({ note: z.string().trim().max(500).optional() }).strict() })), asyncHandler(async (req, res) => ok(res, await pre.close(req.user!, String(req.params.id), req.body.note))))
 expensesRouter.get('/claims/me', requirePermission('expenses:read'), c.listMine)
+expensesRouter.get('/claims/payment-status', requirePermission('expenses:read'), c.paymentStatus)
 
 // ─── MANAGER / FINANCE QUEUES (before /claims/:id) ────────────
 expensesRouter.get('/claims/pending', requirePermission('expenses:approve'), c.listPending)
+expensesRouter.get('/claims/awaiting-payroll', requirePermission('expenses:finance'), c.awaitingPayroll)
 expensesRouter.get('/claims/awaiting-finance', requirePermission('expenses:finance'), c.listAwaitingFinance)
 
 expensesRouter.get('/claims/:id', requirePermission('expenses:read'), validate(ClaimIdSchema), c.getClaim)

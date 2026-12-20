@@ -60,3 +60,18 @@ export function useClaimAction() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['expenses'] }),
   })
 }
+
+// Would anything stop me being paid this claim (no contract, no bank details, bank details not yet checked)?
+export function usePaymentStatus(enabled: boolean) {
+  return useQuery({ queryKey: ['expenses', 'payment-status'], enabled, queryFn: async () => (await api.get('/expenses/claims/payment-status')).data.data as { notices: string[] } })
+}
+
+// For finance: approved claims payroll has not paid yet, and why any of them cannot be
+export function useAwaitingPayroll(enabled: boolean) {
+  return useQuery({ queryKey: ['expenses', 'awaiting-payroll'], enabled, queryFn: async () => (await api.get('/expenses/claims/awaiting-payroll')).data.data as any[] })
+}
+
+export async function uploadReceipt(claimId: string, file: File) {
+  const form = new FormData(); form.append('file', file)
+  return (await api.post(`/expenses/claims/${claimId}/receipts`, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.data
+}

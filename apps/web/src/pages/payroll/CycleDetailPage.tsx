@@ -32,7 +32,7 @@ export default function CycleDetailPage() {
   const hasSlips = (cycle?._count?.payslips ?? 0) > 0
   const afterRun = !!cycle && !['draft', 'processing'].includes(cycle.status)
   const review = useReview(id!, afterRun || (cycle?.status === 'draft' && hasSlips))
-  const precheck = usePrecheck(id!, !!cycle && cycle.status === 'draft')
+  const precheck = usePrecheck(id!, !!cycle && ['draft', 'approved'].includes(cycle.status))
   const [tab, setTab] = useState<Tab>('everyone')
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -67,6 +67,10 @@ export default function CycleDetailPage() {
       await action.mutateAsync(act)
     } catch (e) { setError(errOf(e)) }
   }
+  // Anyone whose bank details are missing or not yet checked will be left out of the bank file: say so before it is too late
+  const lackBank = precheck.data?.items.find((i: any) => i.key === 'bank')?.count ?? 0
+  const lackCheck = precheck.data?.items.find((i: any) => i.key === 'bank_verified')?.count ?? 0
+  const bankWarning = lackBank + lackCheck > 0 ? ' WARNING: ' + [lackBank ? lackBank + ' people have no bank details' : '', lackCheck ? lackCheck + ' people have bank details that nobody has checked yet' : ''].filter(Boolean).join(' and ') + '. They will be left out of the bank file, so you would have to pay them another way. Cancel and sort this out first if you can.' : ''
   const ask = (act: string, title: string, body: string, button: string) => setConfirm({ action: act, title, body, button })
   const waitingSignoff = cycle.status === 'approved' && !!cycle.financeApprovedBy && cycle.signoffRequired && !cycle.signoffBy
   const total = cycle.progress?.total || 0, done = cycle.progress?.done || 0
@@ -134,7 +138,7 @@ export default function CycleDetailPage() {
       <div className="card" style={{ padding: 22, display: 'grid', gap: 14 }}>
         {head(steps.length, 'Finalise the payroll', waitingSignoff ? `This payroll is above the sign-off amount (${cycle.signoffThreshold?.toLocaleString()}). A System admin must sign it off before you can finalise it.` : 'Finalising locks this run for good and sends payslips to your staff. It does not move any money: you pay people from your bank using the bank file.')}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          {btn('Finalise payroll', () => ask('disburse', 'Finalise this payroll?', 'This locks the run for good and sends payslips to your staff. It does not move any money: you pay people from your bank using the bank file. It cannot be undone.', 'Finalise payroll'), { primary: true, disabled: waitingSignoff })}
+          {btn('Finalise payroll', () => ask('disburse', 'Finalise this payroll?', 'This locks the run for good and sends payslips to your staff. It does not move any money: you pay people from your bank using the bank file. It cannot be undone.' + bankWarning, 'Finalise payroll'), { primary: true, disabled: waitingSignoff })}
           {btn('Reopen to make changes', () => ask('reopen', 'Reopen to make changes?', 'The approvals are cleared and the run goes back to the check step.', 'Reopen'), { danger: true })}
         </div>
       </div>

@@ -24,6 +24,14 @@ export const expensesController = {
     res.status(201).json({ success: true, data: await expensesService.createClaim(req.user!, req.body) })
   }),
 
+  paymentStatus: asyncHandler(async (req: Request, res: Response) => {
+    res.json({ success: true, data: await expensesService.paymentStatus(req.user!) })
+  }),
+
+  awaitingPayroll: asyncHandler(async (req: Request, res: Response) => {
+    res.json({ success: true, data: await expensesService.listAwaitingPayroll(req.user!) })
+  }),
+
   listMine: asyncHandler(async (req: Request, res: Response) => {
     res.json({ success: true, data: await expensesService.listMine(req.user!) })
   }),

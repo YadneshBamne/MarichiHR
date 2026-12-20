@@ -98,6 +98,8 @@ export function createApp() {
   // the run screen's extras (checklist, review summary, paged people, payslip layout) answer first on MongoDB; the rest falls through to the payroll router
   if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/payroll', authenticate, requireModule('payroll'), require('./modules/payroll/payroll.extras.mongo.router').payrollExtrasRouter)
   app.use('/api/v1/payroll', authenticate, requireModule('payroll'), payrollRouter)
+  // receipts on a claim (photos and PDFs) answer first on MongoDB; the rest falls through to the expenses router
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/expenses', authenticate, requireModule('expenses'), require('./modules/expenses/expenses.receipts.mongo.router').expenseReceiptsRouter)
   app.use('/api/v1/expenses', authenticate, requireModule('expenses'), expensesRouter)
   app.use('/api/v1/exits', authenticate, requireModule('exits'), exitsRouter)
   app.use('/api/v1/company', companyRouter)

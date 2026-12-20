@@ -9,6 +9,8 @@ import { useMyClaims, usePendingClaims, useAwaitingFinance, useWithdrawClaim, us
 import { usePageLabel } from '../../lib/hooks/usePageLabel'
 import { money, fmtDate } from '../../lib/format'
 import SmartInvoicePanel from './SmartInvoicePanel'
+import ReceiptLinks from './ReceiptLinks'
+import WaitingForPayroll from './WaitingForPayroll'
 
 type Tab = 'mine' | 'requests' | 'approvals' | 'finance'
 
@@ -51,7 +53,7 @@ export default function ExpensesPage() {
       {tab === 'mine' && <MyClaims />}
       {tab === 'requests' && <RequestsPanel />}
       {tab === 'approvals' && canApprove && <Queue claims={pending} mode="manager" userId={user?.id} employeeId={user?.employee?.id} />}
-      {tab === 'finance' && canFinance && <><Queue claims={awaiting} mode="finance" userId={user?.id} employeeId={user?.employee?.id} /><SmartInvoicePanel /></>}
+      {tab === 'finance' && canFinance && <><Queue claims={awaiting} mode="finance" userId={user?.id} employeeId={user?.employee?.id} /><WaitingForPayroll /><SmartInvoicePanel /></>}
 
       <NewClaimModal open={showNew} onClose={() => setShowNew(false)} />
     </div>
@@ -79,7 +81,7 @@ function MyClaims() {
               {claims.map((c: any) => (
                 <tr key={c.id} style={{ borderBottom: '1px solid var(--well)' }}>
                   <td style={td}>{fmtDate(c.expenseDate)}</td>
-                  <td style={td}>{c.category?.name}</td>
+                  <td style={td}>{c.category?.name}<ReceiptLinks claimId={c.id} canAdd={['submitted', 'manager_approved'].includes(c.status)} /></td>
                   <td style={td}>{c.claimType === 'per_diem' ? `Per diem (${c.perDiemDays} d)` : 'Actual'}</td>
                   <td style={td}>{money(c.expenseAmount, c.expenseCurrency)}</td>
                   <td style={td}>{money(c.homeAmount, c.homeCurrency)}{c.overLimit && <span title="Over the category limit" style={{ marginLeft: 6, color: 'var(--warn)', fontSize: 12 }}>⚠ over limit</span>}</td>
@@ -132,7 +134,7 @@ function Queue({ claims, mode, userId, employeeId }: { claims: any[]; mode: 'man
                     <td style={td}>{c.category?.name}</td>
                     <td style={td}>{money(c.expenseAmount, c.expenseCurrency)}</td>
                     <td style={td}>{money(c.homeAmount, c.homeCurrency)}{c.overLimit && <span style={{ marginLeft: 6, color: 'var(--warn)', fontSize: 12 }}>⚠ over limit</span>}</td>
-                    <td style={{ ...td, color: 'var(--dim)', maxWidth: 220 }}>{c.description}{c.receiptNumber && <div style={{ fontSize: 11, color: 'var(--faint)' }}>Receipt {c.receiptNumber}</div>}</td>
+                    <td style={{ ...td, color: 'var(--dim)', maxWidth: 220 }}>{c.description}{c.receiptNumber && <div style={{ fontSize: 11, color: 'var(--faint)' }}>Receipt {c.receiptNumber}</div>}<ReceiptLinks claimId={c.id} /></td>
                     <td style={{ ...td, whiteSpace: 'nowrap' }}>
                       <button
                         disabled={!!blocked || act.isPending}

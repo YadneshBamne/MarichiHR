@@ -151,12 +151,70 @@ export const expensesService = {
       }
     }
 
+    // The same bill must never be paid twice: refuse a repeat of a live claim (rejected and withdrawn ones do not count)
+    const live = { notIn: ['rejected', 'withdrawn'] }
+    if (data.claimType === 'actual' && body.receiptNumber) {
+      const r = String(body.receiptNumber).trim()
+      const same = await prisma.reimbursementClaim.findFirst({ where: { tenantId, status: live, receiptNumber: { in: [...new Set([r, r.toUpperCase(), r.toLowerCase()])] } }, select: { id: true, employeeId: true } })
+      if (same) throw new AppError(same.employeeId === user.employeeId ? 'You have already made a claim with this receipt number. If this is a different bill, check the number.' : 'This receipt number is already on another claim. Check the number.', 409)
+    } else {
+      const same = await prisma.reimbursementClaim.findFirst({ where: { tenantId, employeeId: user.employeeId, status: live, categoryId: category.id, expenseDate, homeAmount: data.homeAmount, claimType: data.claimType, description: body.description }, select: { id: true } })
+      if (same) throw new AppError('You have already made this claim: same date, category, amount and description. If it is a different one, change the description.', 409)
+    }
     const claim = await prisma.reimbursementClaim.create({
       data: { ...data, tenantId, employeeId: user.employeeId, status: 'submitted', expenseRequestId: body.expenseRequestId ?? null },
       include: claimInclude,
     })
     await audit(user, 'EXPENSE_SUBMITTED', claim.id, { claimType: claim.claimType, homeAmount: claim.homeAmount, homeCurrency: claim.homeCurrency })
-    return claim
+    const blockers = await this.paymentBlockers(tenantId, [user.employeeId], claim.homeCurrency)
+    return { ...claim, notices: this.noticesFor(blockers.get(user.employeeId)) }
+  },
+
+  // What would stop a person being paid their claim? Worked out from their contract and bank details.
+  async paymentBlockers(tenantId: string, employeeIds: string[], currency: string) {
+    const [contracts, emps] = await Promise.all([
+      prisma.employeeContract.findMany({ where: { employeeId: { in: employeeIds }, active: true, status: 'running' }, select: { employeeId: true, currency: true } }),
+      prisma.employee.findMany({ where: { tenantId, id: { in: employeeIds } }, select: { id: true, bankName: true, bankAccountNo: true, bankVerified: true } }),
+    ])
+    const out = new Map<string, { contract: 'ok' | 'none' | 'currency'; contractCurrency?: string; bank: 'ok' | 'unchecked' | 'missing' }>()
+    for (const id of employeeIds) {
+      const c = contracts.find((x: any) => x.employeeId === id), e: any = emps.find((x: any) => x.id === id)
+      out.set(id, {
+        contract: !c ? 'none' : c.currency !== currency ? 'currency' : 'ok', contractCurrency: c?.currency,
+        bank: !e?.bankName || !e?.bankAccountNo ? 'missing' : e.bankVerified ? 'ok' : 'unchecked',
+      })
+    }
+    return out
+  },
+
+  // Plain words: to the person claiming (you), or to finance (them)
+  noticesFor(b?: { contract: string; contractCurrency?: string; bank: string }, you = true) {
+    const n: string[] = []
+    if (!b) return n
+    if (b.contract === 'none') n.push(you ? 'You do not have a running contract yet, so payroll cannot pay this claim until HR sets one up for you.' : 'No running contract, so payroll will not pick this claim up. Ask HR to set one up.')
+    if (b.contract === 'currency') n.push(you ? `Your contract is in ${b.contractCurrency}, which is not the currency of this claim, so payroll cannot pay it. Ask HR.` : `Their contract is in ${b.contractCurrency}, not the currency of this claim, so payroll will not pay it.`)
+    if (b.bank === 'missing') n.push(you ? 'You have not added your bank details yet, so you cannot be paid by bank. Ask HR to add them.' : 'No bank details on file, so they will be left out of the bank file.')
+    if (b.bank === 'unchecked') n.push(you ? 'Your bank details are waiting for a Payroll admin to check them. You will be paid once they have.' : 'Bank details not yet verified, so they will be left out of the bank file until a second Payroll admin checks them.')
+    return n
+  },
+
+  async paymentStatus(user: AccessUser) {
+    if (!user.employeeId) return { notices: [] as string[] }
+    const home = await getHomeCurrency(user.tenantId)
+    const b = await this.paymentBlockers(user.tenantId, [user.employeeId], home)
+    return { notices: this.noticesFor(b.get(user.employeeId)) }
+  },
+
+  // For finance: approved claims that payroll has not paid yet, and why any of them cannot be paid
+  async listAwaitingPayroll(user: AccessUser) {
+    const claims = await prisma.reimbursementClaim.findMany({ where: { tenantId: user.tenantId, status: 'finance_approved', paidInCycleId: null }, include: claimInclude, orderBy: { createdAt: 'asc' } })
+    const home = await getHomeCurrency(user.tenantId)
+    const blockers = await this.paymentBlockers(user.tenantId, [...new Set(claims.map((c: any) => c.employeeId as string))], home)
+    return claims.map((c: any) => {
+      const b = blockers.get(c.employeeId)
+      const problems = this.noticesFor(b, false)
+      return { ...c, canBePaid: !b || b.contract === 'ok', problems, bank: b?.bank ?? 'ok' }
+    })
   },
 
   async listMine(user: AccessUser) {
