@@ -48,7 +48,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
     const starter = await call('POST', '/salary/structures/starter', fiona)
     const structureId = starter.data.id || starter.data.structure?.id
     const ct = await call('POST', '/leave/contracts', fiona, { employeeId: maryId, ctcAnnual: 120000, wageMonthly: 10000, currency: 'ZMW', effectiveFrom: '2024-01-01', salaryStructureId: structureId })
-    for (const step of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${ct.data.id}/${step}`, fiona, {})
+    for (const step of ['draft', 'confirm']) await call('POST', `/leave/contracts/${ct.data.id}/${step}`, fiona, {})
+    await call('POST', `/leave/contracts/${ct.data.id}/activate`, gina, {}) // a second Payroll admin activates
     // an approved claim that the settlement should pay
     const cats = (await call('GET', '/expenses/categories', mary)).data
     const cl = await call('POST', '/expenses/claims', mary, { claimType: 'actual', categoryId: cats.find((c) => c.code === 'TRAVEL').id, expenseDate: iso(daysAgo(2)), description: 'Taxi', receiptNumber: 'R-9', expenseCurrency: 'ZMW', expenseAmount: 150 })

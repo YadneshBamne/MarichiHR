@@ -5,21 +5,33 @@ import { authenticate } from '../../middleware/auth.middleware'
 import { validate } from '../../middleware/validate.middleware'
 import { asyncHandler } from '../../shared/utils/asyncHandler'
 import { AppError } from '../../shared/utils/AppError'
-import { AuditLog } from '../../infrastructure/mongo/mongo'
+import { AuditLog, User } from '../../infrastructure/mongo/mongo'
 import { catalog, erpOf, smsOf } from '../../integrations/connections/registry'
-import { configOf, disconnect, getConn, listConns, recordTest, saveConfig, saveTokens, setEnabled } from '../../integrations/connections/store.mongo'
+import { tokensOf, configOf, disconnect, getConn, listConns, recordTest, saveConfig, saveTokens, setEnabled } from '../../integrations/connections/store.mongo'
 import { freshTokens } from '../../integrations/connections/erp-push.mongo'
 
 // Settings > Connections: each company chooses which outside services it uses and signs in to them. MongoDB API only.
 export const connectionsRouter = Router()
 export const connectionsCallbackRouter = Router() // the accounting vendor sends the browser back here (no sign-in header on a redirect)
-const secret = () => process.env.JWT_ACCESS_SECRET || 'dev-only-secret'
+const secret = () => { const s = process.env.JWT_ACCESS_SECRET; if (!s) throw new Error('JWT_ACCESS_SECRET is not set'); return s }
 const apiBase = (req: any) => (process.env.API_PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '')
 const redirectUri = (req: any) => `${apiBase(req)}/api/v1/connections/callback`
 const webBase = () => (process.env.APP_URL || process.env.CLIENT_URL || '').replace(/\/$/, '')
 const ok = (res: any, data: unknown) => res.json({ success: true, data })
 const key = z.object({ key: z.string().regex(/^[a-z]{3,20}$/) })
 const item = (k: string) => { const i = catalog().find((x) => x.key === k); if (!i) throw new AppError('Unknown connection', 404); return i }
+
+// Tell QuickBooks or Xero that the stored sign-in is finished, so it stops working there too (their documented revoke calls). Best effort: a failure never blocks disconnecting.
+async function revokeAtVendor(key: string, refreshToken?: string) {
+  if (!refreshToken) return
+  const id = process.env[key === 'quickbooks' ? 'QUICKBOOKS_CLIENT_ID' : 'XERO_CLIENT_ID'], sec = process.env[key === 'quickbooks' ? 'QUICKBOOKS_CLIENT_SECRET' : 'XERO_CLIENT_SECRET']
+  if (!id || !sec || !['quickbooks', 'xero'].includes(key)) return
+  const auth = 'Basic ' + Buffer.from(`${id}:${sec}`).toString('base64')
+  try {
+    if (key === 'quickbooks') await fetch('https://developer.api.intuit.com/v2/oauth2/tokens/revoke', { method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ token: refreshToken }), signal: AbortSignal.timeout(8000) })
+    else await fetch('https://identity.xero.com/connect/revocation', { method: 'POST', headers: { Authorization: auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refreshToken }), signal: AbortSignal.timeout(8000) })
+  } catch { /* the stored tokens are deleted either way */ }
+}
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
 const sign = (p: string) => crypto.createHmac('sha256', secret()).update('conn:' + p).digest('base64url')
@@ -72,6 +84,9 @@ connectionsCallbackRouter.get('/callback', asyncHandler(async (req, res) => {
   if (!st) return back('error=' + encodeURIComponent('That sign-in link expired. Please try again.'))
   const erp = erpOf(st.k)
   if (!erp || q.error || !q.code) return back(`error=${encodeURIComponent(q.error_description || q.error || 'The accounting system did not confirm the sign-in.')}`)
+  // the person who started this must still be an active admin when the vendor sends them back
+  const starter: any = await User.findOne({ _id: st.u, tenantId: st.t, active: true }).select('userRoles').lean()
+  if (!starter || !(starter.userRoles ?? []).some((r: any) => ['system_admin', 'payroll_admin'].includes(r.roleName))) return back('error=' + encodeURIComponent('The person who started this sign-in no longer has access. Please start again.'))
   try {
     const tokens = await erp.exchangeCode({ code: q.code, redirectUri: redirectUri(req), query: q })
     await saveTokens(st.t, st.k, tokens)
@@ -114,6 +129,7 @@ connectionsRouter.get('/:key/accounts', validate(z.object({ params: key })), asy
 connectionsRouter.delete('/:key', validate(z.object({ params: key })), asyncHandler(async (req, res) => {
   const { tenantId, userId } = req.user!
   const c = item(String(req.params.key))
+  if (c.mode === 'oauth') await revokeAtVendor(c.key, tokensOf(await getConn(tenantId, c.key))?.refreshToken)
   await disconnect(tenantId, c.key)
   await AuditLog.create({ tenantId, userId, action: 'CONNECTION_REMOVED', entityType: 'connection', entityId: c.key })
   ok(res, { removed: true })

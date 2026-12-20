@@ -40,6 +40,8 @@ export default function LoginPage() {
   const [form, setForm] = useState({ email: '', password: '', tenantSlug: readOrg() })
   const [showPw, setShowPw] = useState(false)
   const [code, setCode] = useState('')
+  const [useRecovery, setUseRecovery] = useState(false)
+  const [recovery, setRecovery] = useState('')
   // Google's client id when Google sign-in is on (null: off)
   const [google, setGoogle] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -140,12 +142,13 @@ export default function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      await verifyMfa(mfaToken!, code)
+      await verifyMfa(mfaToken!, code, useRecovery ? recovery.trim() : undefined)
       navigate(from, { replace: true })
     } catch (err: any) {
       const msg = err?.response?.data?.message || 'Verification failed.'
       setError(msg)
       setCode('')
+      setRecovery('')
       shake()
       if (err?.response?.status === 401 && /expired/i.test(msg)) { setMfaToken(null); setMode('signin') }
     } finally { setLoading(false) }
@@ -237,12 +240,13 @@ export default function LoginPage() {
             <form onSubmit={submitMfa}>
               <span data-rise style={{ ...iconBubble }}><Icon name="shield" size={22} /></span>
               <h1 data-rise style={{ fontSize: 38, marginTop: 18 }}>Two-step check</h1>
-              <p data-rise className="dim" style={{ marginTop: 8, marginBottom: 26 }}>Enter the 6-digit code from your authenticator app.</p>
-              <div data-rise><CodeInput value={code} onChange={setCode} /></div>
+              <p data-rise className="dim" style={{ marginTop: 8, marginBottom: 26 }}>{useRecovery ? 'Enter one of the recovery codes you saved. Each one works only once.' : 'Enter the 6-digit code from your authenticator app.'}</p>
+              {useRecovery ? <div data-rise><input className="input" autoFocus autoComplete="off" placeholder="xxxxx-xxxxx" aria-label="Recovery code" value={recovery} onChange={(e) => setRecovery(e.target.value)} style={{ letterSpacing: '0.12em' }} /></div> : <div data-rise><CodeInput value={code} onChange={setCode} /></div>}
               {error && <div role="alert" style={{ ...errBox, marginTop: 16 }}><Icon name="alert" size={16} /> {error}</div>}
-              <button data-rise className="btn btn-primary" type="submit" disabled={loading || code.length !== 6} style={{ width: '100%', height: 46, marginTop: 20 }}>
+              <button data-rise className="btn btn-primary" type="submit" disabled={loading || (useRecovery ? recovery.trim().length < 8 : code.length !== 6)} style={{ width: '100%', height: 46, marginTop: 20 }}>
                 {loading ? <span className="spinner" style={{ borderTopColor: 'var(--night-ink)' }} /> : 'Verify and sign in'}
               </button>
+              <button data-rise type="button" className="link" style={{ display: 'block', margin: '14px auto 0' }} onClick={() => { setUseRecovery(!useRecovery); setError('') }}>{useRecovery ? 'Use my authenticator app instead' : 'Lost your phone? Use a recovery code'}</button>
               <button data-rise type="button" className="link" style={{ display: 'block', margin: '16px auto 0' }} onClick={() => { setMfaToken(null); setMode('signin'); setError('') }}>Use a different account</button>
             </form>
           )}

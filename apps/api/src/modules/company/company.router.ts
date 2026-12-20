@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { AppError } from '../../shared/utils/AppError'
 import { setupStatus } from './setup.service'
 import { z } from 'zod'
 import { authenticate } from '../../middleware/auth.middleware'
@@ -67,8 +68,13 @@ companyRouter.put('/modules', requireRoles('system_admin'), validate(SetModulesS
   res.json({ success: true, data: await companyService.setModules(req.user!.tenantId, req.user!.userId, req.body.modules) })
 }))
 companyRouter.get('/plans', asyncHandler(async (_req, res) => { res.json({ success: true, data: { plans: PLANS, features: FEATURES } }) }))
-companyRouter.put('/plan', requireRoles('system_admin'), validate(z.object({ body: z.object({ plan: z.string(), addons: z.array(z.string()).default([]) }).strict() })), asyncHandler(async (req, res) => {
+// Billing is not built, so a company cannot change its own plan: MarichiHR does it (scripts/set-plan.ts). Only tests may allow it, never in production.
+const planSelfChange = (_req: any, _res: any, next: any) => (process.env.PLAN_SELF_CHANGE === 'true' && process.env.NODE_ENV !== 'production' ? next() : next(new AppError('Your plan is changed by MarichiHR. Contact us and we will update it.', 403, 'PLAN_MANAGED_BY_MARICHI')))
+companyRouter.put('/plan', planSelfChange, requireRoles('system_admin'), validate(z.object({ body: z.object({ plan: z.string(), addons: z.array(z.string()).default([]) }).strict() })), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await companyService.setPlan(req.user!.tenantId, req.user!.userId, req.body.plan, req.body.addons) })
+}))
+companyRouter.put('/security', requireRoles('system_admin'), validate(z.object({ body: z.object({ requireMfaForAdmins: z.boolean() }).strict() })), asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await (companyService as any).setSecurity(req.user!.tenantId, req.user!.userId, req.body.requireMfaForAdmins) })
 }))
 companyRouter.post('/onboarding/complete', admins, asyncHandler(async (req, res) => {
   res.json({ success: true, data: await companyService.completeOnboarding(req.user!.tenantId) })

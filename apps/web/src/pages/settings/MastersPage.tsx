@@ -274,7 +274,7 @@ function ListsEditor() {
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null)
   const list = lists.find((l) => l.key === key)
   const refresh = () => qc.invalidateQueries({ queryKey: ['masters'] })
-  const act = useMutation({ mutationFn: async (f: () => Promise<unknown>) => f(), onSuccess: refresh, onError: (e) => toast(errMsg(e), 'error') })
+  const act = useMutation({ mutationFn: async (f: () => Promise<unknown>) => f(), onSuccess: (r: any) => { refresh(); const n = r?.data?.data?.stillUsedBy; if (n) toast(`Retired. ${n} ${n === 1 ? 'person still has' : 'people still have'} this value: it stays on their record but nobody can choose it any more.`) }, onError: (e) => toast(errMsg(e), 'error') })
   const groups = [...new Set(lists.map((l) => l.group))]
   const move = (v: MasterValue, dir: -1 | 1) => {
     const ids = list!.values.map((x) => x.id)

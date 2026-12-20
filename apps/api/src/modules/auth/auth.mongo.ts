@@ -1,3 +1,4 @@
+import { revokeUserAccess } from '../../infrastructure/auth/revoke'
 import { ssoPublic } from './oidc.sso'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
@@ -91,9 +92,11 @@ const MFA_MAX_FAILURES = 5
 type LoginUser = NonNullable<Awaited<ReturnType<typeof authRepository.findUserByEmail>>>
 type LoginTenant = { id: string; name: string; slug: string; baseCurrency?: string; timezone?: string; primaryCountry?: string | null; logoUrl?: string | null; modules?: string[]; onboardedAt?: Date | null; ownerUserId?: string | null }
 
-const claimsFor = (user: any, tenantId: string): JwtPayload => ({
+const ADMIN_ROLES = ['system_admin', 'hr_admin', 'payroll_admin', 'compliance_officer']
+const claimsFor = (user: any, tenantId: string, mfaRequired = false): JwtPayload => ({
   userId: user.id, tenantId, employeeId: user.employee?.id || '', roleIds: user.userRoles.map((ur: any) => ur.role.name), email: user.email,
   ...(user.mustChangePassword && { pwc: true }),
+  ...(mfaRequired && !user.mfaEnabled && (user.userRoles ?? []).some((ur: any) => ADMIN_ROLES.includes(ur.role?.name ?? ur.roleName)) && { msu: true }),
 })
 
 export const tenantPayload = (t: LoginTenant) => ({
@@ -108,15 +111,16 @@ const LOGIN_MAX_FAILURES = 10
 async function guardLogin(key: string) {
   if ((Number(await soft(() => redis.get(key), null)) || 0) >= LOGIN_MAX_FAILURES) throw new AppError('Too many failed sign-in attempts. Try again in 15 minutes.', 429)
 }
-async function failLogin(key: string): Promise<never> {
+async function failLogin(key: string, acctKey?: string): Promise<never> {
   await soft(() => redis.multi().incr(key).expire(key, 900).exec(), null)
+  if (acctKey) await soft(() => redis.multi().incr(acctKey).expire(acctKey, 900).exec(), null)
   throw new AppError('Invalid credentials', 401)
 }
 
 export type LoginResult = (AuthTokens & { user: any }) | { mfaRequired: true; mfaToken: string }
 
 async function issueSession(user: LoginUser, tenant: LoginTenant): Promise<AuthTokens & { user: any }> {
-  const accessToken = generateAccessToken(claimsFor(user, tenant.id))
+  const accessToken = generateAccessToken(claimsFor(user, tenant.id, (tenant as any).mfaRequiredForAdmins === true))
   const refreshTokenValue = generateRefreshToken()
   await Promise.all([authRepository.createRefreshToken(user.id, refreshTokenValue, getRefreshTokenExpiry()), authRepository.updateLastLogin(user.id)])
   return {
@@ -156,6 +160,17 @@ async function checkTotp(userId: string, secretEnc: string | null, lastStep: num
   await User.updateOne({ _id: userId }, { mfaLastStep: step })
 }
 
+// Recovery codes: 8 one-time codes (xxxxx-xxxxx) shown once; only their hashes are kept
+const codeHash = (c: string) => crypto.createHash('sha256').update(c.trim().toLowerCase().replace(/[^a-z0-9]/g, '')).digest('hex')
+const makeRecoveryCodes = () => Array.from({ length: 8 }, () => { const r = crypto.randomBytes(5).toString('hex'); return `${r.slice(0, 5)}-${r.slice(5)}` })
+async function useRecoveryCode(userId: string, code: string) {
+  const key = `mfa:fail:${userId}`
+  if ((Number(await soft(() => redis.get(key), null)) || 0) >= MFA_MAX_FAILURES) throw new AppError('Too many invalid codes. Try again in 15 minutes.', 429)
+  const r = await User.updateOne({ _id: userId, mfaRecovery: codeHash(code) }, { $pull: { mfaRecovery: codeHash(code) } })
+  if (!r.modifiedCount) { await soft(() => redis.multi().incr(key).expire(key, 900).exec(), null); throw new AppError('That recovery code is not valid or was already used', 401) }
+  await soft(() => redis.del(key), 0)
+}
+
 const activeUser = async (userId: string) => {
   const u: any = await User.findById(userId).lean()
   if (!u || !u.active) throw new AppError('User not found', 404)
@@ -166,20 +181,25 @@ export const authService = {
   async login(dto: LoginDto, ip = ''): Promise<LoginResult> {
     const email = dto.email.trim().toLowerCase()
     const guardKey = `login:fail:${email}:${ip}`
+    const acctKey = `login:acct:${email}` // all addresses together: stops a password-guessing run that rotates IPs; a lock lifts after 15 minutes
     await guardLogin(guardKey)
+    await guardLogin(acctKey)
     let tenant: any = dto.tenantSlug ? await authRepository.findTenantBySlug(dto.tenantSlug.trim().toLowerCase()) : null
-    if (dto.tenantSlug && !tenant) return failLogin(guardKey)
+    if (dto.tenantSlug && !tenant) return failLogin(guardKey, acctKey)
     if (!tenant) {
-      const users: any[] = await User.find({ email, active: true, passwordHash: { $ne: null } }).collation(CI).select('tenantId').lean()
-      const tenants: any[] = users.length ? await Tenant.find({ _id: { $in: users.map((u) => u.tenantId) }, active: true }).limit(2).lean() : []
+      const users: any[] = await User.find({ email, active: true, passwordHash: { $ne: null } }).collation(CI).select('tenantId passwordHash').lean()
+      // only someone who knows the password for this email learns that it is used in several organisations
+      const right: any[] = []
+      for (const u of users) if (await bcrypt.compare(dto.password, u.passwordHash)) right.push(u)
+      const tenants: any[] = right.length ? await Tenant.find({ _id: { $in: right.map((u) => u.tenantId) }, active: true }).limit(2).lean() : []
       if (tenants.length > 1) throw new AppError('This email is used in more than one organisation. Enter your organisation to continue.', 400, 'ORG_REQUIRED')
-      if (!tenants.length) return failLogin(guardKey)
+      if (!tenants.length) return failLogin(guardKey, acctKey)
       tenant = ser(tenants[0])
     }
     const user = await authRepository.findUserByEmail(email, tenant.id)
     const passwordOk = async (hash: string) => (await bcrypt.compare(dto.password, hash)) || (dto.password !== dto.password.trim() && (await bcrypt.compare(dto.password.trim(), hash)))
-    if (!user || !user.passwordHash || !(await passwordOk(user.passwordHash))) return failLogin(guardKey)
-    await soft(() => redis.del(guardKey), 0)
+    if (!user || !user.passwordHash || !(await passwordOk(user.passwordHash))) return failLogin(guardKey, acctKey)
+    await soft(() => Promise.all([redis.del(guardKey), redis.del(acctKey)]).then(() => 0 as any), 0 as any)
     // A company can require single sign-on; its admins keep their password so a provider outage never locks everyone out
     if ((await ssoPublic(tenant.id)).enforce && !(user.userRoles ?? []).some((r: any) => ['system_admin', 'hr_admin'].includes(r.role?.name ?? r.roleName))) throw new AppError('Your company requires single sign-on. Use the single sign-on button.', 403, 'SSO_REQUIRED')
     return completeLogin(user, tenant)
@@ -192,6 +212,7 @@ export const authService = {
     if (current === next) throw new AppError('Choose a password different from the current one', 400)
     await User.updateOne({ _id: userId }, { passwordHash: await bcrypt.hash(next, 12), mustChangePassword: false })
     await authRepository.revokeAllUserRefreshTokens(userId)
+    await revokeUserAccess(userId) // a stolen access token stops working too
     await audit(user.tenantId, userId, 'PASSWORD_CHANGED', 'user', userId)
     const fresh = await authRepository.findUserByEmail(user.email, user.tenantId)
     return issueSession(fresh!, ser(await Tenant.findById(user.tenantId).lean()))
@@ -203,14 +224,15 @@ export const authService = {
     return { name: t.name, logoUrl: t.logoUrl ?? null, sso: await ssoPublic(t._id) }
   },
 
-  async verifyMfaLogin(mfaToken: string, code: string) {
+  async verifyMfaLogin(mfaToken: string, code: string, recoveryCode?: string) {
     let claims: { sub: string; tenantId: string; purpose: string }
     try { claims = jwt.verify(mfaToken, mfaSecretKey()) as any } catch { throw new AppError('MFA session expired. Sign in again.', 401) }
     if (claims.purpose !== 'mfa') throw new AppError('MFA session expired. Sign in again.', 401)
     const tenant: any = await Tenant.findOne({ _id: claims.tenantId, active: true }).lean()
     const user: any = await User.findOne({ _id: claims.sub, tenantId: claims.tenantId, active: true }).lean()
     if (!tenant || !user || !user.mfaEnabled) throw new AppError('MFA session expired. Sign in again.', 401)
-    await checkTotp(user._id, user.mfaSecret ?? null, user.mfaLastStep ?? null, code)
+    if (recoveryCode) { await useRecoveryCode(user._id, recoveryCode); await audit(tenant._id, user._id, 'MFA_RECOVERY_CODE_USED', 'user', user._id) }
+    else await checkTotp(user._id, user.mfaSecret ?? null, user.mfaLastStep ?? null, code)
     const full = await authRepository.findUserByEmail(user.email, tenant._id)
     return issueSession(full!, ser(tenant))
   },
@@ -234,16 +256,30 @@ export const authService = {
     if (user.mfaEnabled) throw new AppError('MFA is already enabled', 409)
     if (!user.mfaSecret) throw new AppError('Start MFA setup first', 400)
     await checkTotp(userId, user.mfaSecret, user.mfaLastStep ?? null, code)
-    await User.updateOne({ _id: userId }, { mfaEnabled: true })
+    const recoveryCodes = makeRecoveryCodes()
+    await User.updateOne({ _id: userId }, { mfaEnabled: true, mfaRecovery: recoveryCodes.map(codeHash) })
     await audit(user.tenantId, userId, 'MFA_ENABLED', 'user', userId)
-    return { mfaEnabled: true }
+    return { mfaEnabled: true, recoveryCodes } // shown once
+  },
+
+  // New set of recovery codes (the old ones stop working); needs a current authenticator code
+  async mfaNewRecoveryCodes(userId: string, code: string) {
+    const user = await activeUser(userId)
+    if (!user.mfaEnabled) throw new AppError('MFA is not enabled', 400)
+    await checkTotp(userId, user.mfaSecret ?? null, user.mfaLastStep ?? null, code)
+    const recoveryCodes = makeRecoveryCodes()
+    await User.updateOne({ _id: userId }, { mfaRecovery: recoveryCodes.map(codeHash) })
+    await audit(user.tenantId, userId, 'MFA_RECOVERY_CODES_RENEWED', 'user', userId)
+    return { recoveryCodes }
   },
 
   async mfaDisable(userId: string, code: string) {
     const user = await activeUser(userId)
     if (!user.mfaEnabled) throw new AppError('MFA is not enabled', 400)
+    const tn: any = await Tenant.findById(user.tenantId).select('mfaRequiredForAdmins').lean()
+    if (tn?.mfaRequiredForAdmins && (user.userRoles ?? []).some((r: any) => ADMIN_ROLES.includes(r.roleName))) throw new AppError('Your company requires two-step sign-in for admins, so you cannot turn it off', 403)
     await checkTotp(userId, user.mfaSecret ?? null, user.mfaLastStep ?? null, code)
-    await User.updateOne({ _id: userId }, { mfaEnabled: false, mfaSecret: null, mfaLastStep: null })
+    await User.updateOne({ _id: userId }, { mfaEnabled: false, mfaSecret: null, mfaLastStep: null, mfaRecovery: [] })
     await audit(user.tenantId, userId, 'MFA_DISABLED', 'user', userId)
     return { mfaEnabled: false }
   },
@@ -264,7 +300,7 @@ export const authService = {
       await authRepository.revokeAllUserRefreshTokens(user.id)
       throw new AppError('Account has been deactivated', 401)
     }
-    const accessToken = generateAccessToken(claimsFor(user, user.tenantId))
+    const accessToken = generateAccessToken(claimsFor(user, user.tenantId, ((await Tenant.findById(user.tenantId).select('mfaRequiredForAdmins').lean()) as any)?.mfaRequiredForAdmins === true))
     const newRefreshToken = generateRefreshToken()
     await authRepository.createRefreshToken(user.id, newRefreshToken, getRefreshTokenExpiry())
     return { accessToken, refreshToken: newRefreshToken, expiresIn: 900 }

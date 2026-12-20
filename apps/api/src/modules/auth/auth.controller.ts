@@ -45,7 +45,7 @@ export const authController = {
   }),
 
   mfaVerify: asyncHandler(async (req: Request, res: Response) => {
-    const data = await authService.verifyMfaLogin(req.body.mfaToken, req.body.code)
+    const data = await (authService as any).verifyMfaLogin(req.body.mfaToken, req.body.code ?? '', req.body.recoveryCode)
     await auditSignIn(req, data, 'mfa')
     res.json({ success: true, data })
   }),
@@ -81,6 +81,10 @@ export const authController = {
 
   mfaEnable: asyncHandler(async (req: Request, res: Response) => {
     res.json({ success: true, data: await authService.mfaEnable(req.user!.userId, req.body.code) })
+  }),
+
+  mfaRecoveryCodes: asyncHandler(async (req: Request, res: Response) => {
+    res.json({ success: true, data: await (authService as any).mfaNewRecoveryCodes(req.user!.userId, req.body.code) })
   }),
 
   mfaDisable: asyncHandler(async (req: Request, res: Response) => {

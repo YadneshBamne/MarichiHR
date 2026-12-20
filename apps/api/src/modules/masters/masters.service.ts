@@ -4,6 +4,15 @@ import { MASTER_LISTS, listByKey } from './masters.catalog'
 
 type Actor = { tenantId: string; userId: string }
 
+// Where people carry a value of a list on their employee record (used to say how many are affected when a value is retired)
+const EMPLOYEE_FIELD: Record<string, string> = { title: 'title', gender: 'gender', marital_status: 'maritalStatus', blood_group: 'bloodGroup', nationality: 'nationality', religion: 'religion', employment_type: 'employmentType', employee_category: 'employeeCategory', cost_centre: 'costCentre' }
+async function peopleUsing(tenantId: string, list: string, code: string): Promise<number | null> {
+  const field = EMPLOYEE_FIELD[list]
+  if (!field || process.env.DB_PROVIDER !== 'mongo') return null
+  const { default: mongoose } = await import('mongoose')
+  return mongoose.connection.collection('employees').countDocuments({ tenantId, active: true, [field]: code } as any)
+}
+
 // Each company gets the catalog's values the first time anything reads its masters (and again when the catalog
 // gains new lists or values). Existing rows are never touched, so renamed or retired values stay as the company left them.
 const seeded = new Set<string>() // ponytail: per-process; a restarted server re-runs one cheap insert per company
@@ -60,7 +69,10 @@ export const mastersService = {
       const left = await prisma.masterValue.count({ where: { tenantId: a.tenantId, list, active: true, id: { not: id } } })
       if (!left && list !== 'cost_centre') throw new AppError('Keep at least one active value in this list', 400)
     }
-    const updated = await prisma.masterValue.update({ where: { id }, data: body as any })
+    // a retired value stays on the records that already have it, but nobody can pick it any more: say how many that is
+    const stillUsedBy = body.active === false ? await peopleUsing(a.tenantId, list, row.code) : null
+    const updated: any = await prisma.masterValue.update({ where: { id }, data: body as any })
+    if (stillUsedBy != null) updated.stillUsedBy = stillUsedBy
     await audit(a, body.active === false ? 'MASTER_VALUE_RETIRED' : body.active === true ? 'MASTER_VALUE_RESTORED' : 'MASTER_VALUE_UPDATED', id, { list, code: row.code, ...body }, { label: row.label, active: row.active })
     return updated
   },

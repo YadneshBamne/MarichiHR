@@ -1,3 +1,4 @@
+import { revokeUserAccess } from '../../infrastructure/auth/revoke'
 import { creditLeave } from '../leave/credits.service'
 import bcrypt from 'bcryptjs'
 import crypto from 'crypto'
@@ -467,6 +468,8 @@ export const accessService = {
       if (self && currentNames.some((r) => ['hr_admin', 'system_admin'].includes(r) && !roles!.includes(r))) throw new AppError('You cannot remove your own admin access', 400)
     }
     if (body.loginEnabled === false && self) throw new AppError('You cannot disable your own login', 400)
+    // an HR admin must not be able to sign in as, or lock out, someone who holds system, payroll or compliance power
+    if (!isSys && !self && (body.password || body.loginEnabled !== undefined) && currentNames.some((r) => ['system_admin', 'compliance_officer', 'payroll_admin'].includes(r))) throw new AppError('Only a system administrator can change the password or login of a system, payroll or compliance admin', 403)
     if (body.hrScopeUnitIds) {
       if (!isSys) throw new AppError('Only a system administrator sets which departments an HR admin looks after', 403)
       if (self) throw new AppError('You cannot limit your own access', 400)
@@ -506,6 +509,7 @@ export const accessService = {
           oldValue: { roles: currentNames }, newValue: { roles: roles ?? currentNames, loginEnabled: body.loginEnabled, passwordIssued: !!issuedPassword } }], o)
       })
     } finally { await session.endSession() }
+    if (endSessions) await revokeUserAccess(emp.userId) // their access token stops working now, not in 15 minutes
     // First time this person gets a password: tell them by email, with a link to choose their own
     if (issuedPassword && !target.passwordHash && !target.lastLoginAt) void sendWelcomeEmail(emp.userId, 'invite')
     const view = await this.get(employeeId, actor.tenantId)

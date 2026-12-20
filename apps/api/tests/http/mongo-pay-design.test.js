@@ -211,7 +211,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
     const bud = await call('POST', '/incentives/budgets', tok.Hugo, { managerEmployeeId: ids.Mia, periodStart: '2026-01-01', periodEnd: '2027-12-31', amount: 6000 })
     check(bud.status === 201 || bud.status === 200, `a budget of 6,000 for Mia (${short(bud)})`)
     const both = await Promise.all([nom('Ann', 3000), nom('Flo', 3000)])
-    check(both.filter((r) => r.status === 201).length === 1, `of two simultaneous 3,000 nominations exactly one is kept (${both.map((r) => r.status)})`)
+    check(both.filter((r) => r.status === 201).length === 1, `of two simultaneous 3,000 nominations exactly one is kept (${both.map((r) => short(r))})`)
   } catch (e) { failed++; console.log('✗ crashed:', e) } finally {
     if (tenantId) {
       const users = await db.collection('users').find({ tenantId }).project({ _id: 1 }).toArray()

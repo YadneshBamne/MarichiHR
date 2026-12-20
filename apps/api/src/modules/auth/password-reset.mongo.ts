@@ -1,3 +1,4 @@
+import { revokeUserAccess } from '../../infrastructure/auth/revoke'
 import { Router } from 'express'
 import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
@@ -134,6 +135,7 @@ passwordResetRouter.post('/reset-password', validate(z.object({ body: z.object({
   if (!u) throw new AppError('This account cannot be reset. Ask your administrator.', 400)
   await User.updateOne({ _id: u._id }, { $set: { passwordHash: await bcrypt.hash(req.body.newPassword, 12), mustChangePassword: false } })
   await RefreshToken.updateMany({ userId: u._id, revokedAt: null }, { revokedAt: new Date() })
+  await revokeUserAccess(String(u._id))
   await col().updateMany({ userId: u._id, usedAt: null } as any, { $set: { usedAt: new Date() } })
   await AuditLog.create({ tenantId: u.tenantId, userId: u._id, action: t.purpose === 'welcome' ? 'PASSWORD_SET_FROM_WELCOME' : 'PASSWORD_RESET', entityType: 'user', entityId: u._id })
   res.json({ success: true, data: { done: true } })

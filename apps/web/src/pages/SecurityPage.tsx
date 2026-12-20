@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import QRCode from 'qrcode'
-import api from '../lib/api'
+import api, { refreshSession } from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
 import { errMsg } from '../lib/hooks/useSalary'
 import { inputStyle } from '../components/ui/FormField'
@@ -50,6 +50,10 @@ export default function SecurityPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [codes, setCodes] = useState<string[] | null>(null)
+  const { hasRole } = useAuth()
+  const company = useQuery({ queryKey: ['company-security'], enabled: hasRole('system_admin'), queryFn: async () => (await api.get('/company')).data.data })
+  const setRequire = (v: boolean) => run(async () => { await api.put('/company/security', { requireMfaForAdmins: v }); company.refetch(); setMessage(v ? 'Admins now need two-step sign-in. Anyone without it is taken to this page at their next sign-in.' : 'Two-step sign-in is no longer required for admins.') })
 
   const run = async (fn: () => Promise<void>) => {
     setError('')
@@ -59,12 +63,16 @@ export default function SecurityPage() {
   }
   const start = () => run(async () => { setSetup((await api.post('/auth/mfa/setup')).data.data); setCode('') })
   const enable = () => run(async () => {
-    await api.post('/auth/mfa/enable', { code })
+    const r = (await api.post('/auth/mfa/enable', { code })).data.data
+    setCodes(r.recoveryCodes ?? null)
+    // a token issued before this step still says "set up two-step": get a fresh one
+    try { await refreshSession() } catch { /* the next page load refreshes it */ }
     setSetup(null)
     setCode('')
     setMessage('Two-factor authentication is on. You will be asked for a code each time you sign in.')
     qc.invalidateQueries({ queryKey: ['auth-me'] })
   })
+  const newCodes = () => run(async () => { setCodes((await api.post('/auth/mfa/recovery-codes', { code })).data.data.recoveryCodes); setCode('') })
   const disable = () => run(async () => {
     await api.post('/auth/mfa/disable', { code })
     setCode('')
@@ -98,6 +106,7 @@ export default function SecurityPage() {
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {codeInput}
             <button style={ghostBtn} disabled={code.length !== 6 || busy} onClick={disable}>Turn off</button>
+            <button style={ghostBtn} disabled={code.length !== 6 || busy} onClick={newCodes}>Get new recovery codes</button>
           </div>
         ) : !setup ? (
           <button style={primaryBtn} disabled={busy} onClick={start}>Set up two-factor authentication</button>
@@ -120,9 +129,23 @@ export default function SecurityPage() {
             </div>
           </div>
         )}
+        {codes && <div style={{ marginTop: 16, padding: 14, borderRadius: 14, background: 'var(--well)' }}>
+          <strong style={{ fontSize: 14, fontWeight: 500 }}>Save these recovery codes now</strong>
+          <p style={{ fontSize: 13, color: 'var(--dim)', margin: '4px 0 10px' }}>If you lose your phone, each code lets you sign in once. They are shown only this one time. Keep them somewhere safe, not on the same phone.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 6, fontFamily: 'monospace', fontSize: 14 }}>{codes.map((c) => <span key={c}>{c}</span>)}</div>
+          <div style={{ display: 'flex', gap: 10, marginTop: 12 }}><button style={ghostBtn} onClick={() => navigator.clipboard?.writeText(codes.join('\n'))}>Copy</button><button style={primaryBtn} onClick={() => setCodes(null)}>I have saved them</button></div>
+        </div>}
         {message && <div style={{ marginTop: 12, fontSize: 13, color: 'var(--ok)' }}>{message}</div>}
         {error && <div style={errorBox}>{error}</div>}
       </div>
+      {hasRole('system_admin') && company.data && (
+        <div style={{ ...card, padding: 20, marginTop: 16 }}>
+          <strong style={{ fontSize: 14, fontWeight: 500 }}>Two-step sign-in for admins</strong>
+          <p style={{ fontSize: 13, color: 'var(--dim)', margin: '6px 0 14px' }}>When this is on, every System admin, HR admin, Payroll admin and Compliance officer must set up two-step sign-in. Until they do, the only page they can open is this one.</p>
+          <button style={company.data.mfaRequiredForAdmins ? ghostBtn : primaryBtn} disabled={busy || (!company.data.mfaRequiredForAdmins && !me?.mfaEnabled)} onClick={() => setRequire(!company.data.mfaRequiredForAdmins)}>{company.data.mfaRequiredForAdmins ? 'Stop requiring it' : 'Require it for admins'}</button>
+          {!company.data.mfaRequiredForAdmins && !me?.mfaEnabled && <span style={{ fontSize: 12, color: 'var(--faint)', marginLeft: 10 }}>Turn it on for your own account first.</span>}
+        </div>
+      )}
     </div>
   )
 }

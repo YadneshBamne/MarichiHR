@@ -79,7 +79,7 @@ const addDays = (n) => iso(new Date(Date.now() + n * 86400000))
       return (await call('POST', '/auth/change-password', l.data.accessToken, { currentPassword: g.data.temporaryPassword, newPassword: 'Fresh-pass-77x' })).data.accessToken
     }
     const dan = await login(danId, `dan${stamp}@example.com`, ['manager'])
-    const marytok = await login(maryId, `mary${stamp}@example.com`, ['employee'])
+    let marytok = await login(maryId, `mary${stamp}@example.com`, ['employee'])
     const paul = await login(paulId, `paul${stamp}@example.com`, ['employee'])
     const hrbpR = await create({ firstName: 'Hrbp', lastName: 'Partner', workEmail: `hrbp${stamp}@example.com` })
     const hrbp = await login(hrbpR.data.employee.id, `hrbp${stamp}@example.com`, ['hr_admin'], { hrScopeUnitIds: [sales] })
@@ -104,6 +104,7 @@ const addDays = (n) => iso(new Date(Date.now() + n * 86400000))
     check((await call('PUT', `/employees/${hr2R.data.employee.id}/access`, hr2, { roles: ['employee', 'hr_admin', 'payroll_admin'] })).status === 403, '... not even to themselves')
     check((await call('PUT', `/employees/${maryId}/access`, owner, { roles: ['employee', 'payroll_admin'] })).status === 200, 'a system admin can')
     await call('PUT', `/employees/${maryId}/access`, owner, { roles: ['employee'] })
+    marytok = (await call('POST', '/auth/login', null, { email: `mary${stamp}@example.com`, password: 'Fresh-pass-77x' })).data.accessToken // taking a role away ends her old sessions
 
     // ── D. bank verification belongs to payroll
     const hrVerify = await call('POST', `/employees/${maryId}/bank/verify`, hr2)

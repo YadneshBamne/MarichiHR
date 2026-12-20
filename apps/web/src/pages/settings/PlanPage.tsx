@@ -19,7 +19,9 @@ export default function PlanPage() {
   const [plan, setP] = useState('growth')
   const [addons, setA] = useState<string[]>([])
   useEffect(() => { if (company) { setP(company.plan); setA(company.addons ?? []) } }, [company])
-  const canEdit = hasRole('system_admin')
+  // MarichiHR changes plans for now (no billing yet): the page shows what the company has
+  const canEdit = false
+  void hasRole
   if (!cat.data || !company) return <PageHeader title="Plan" sub="Loading…" />
   const cur = cat.data.plans.find((p) => p.key === plan)!
   const inPlan = (k: string) => cur.features.includes(k)
@@ -27,7 +29,7 @@ export default function PlanPage() {
   const save = async () => { try { await setPlan.mutateAsync({ plan, addons: addons.filter((a) => !inPlan(a)) }); toast('Plan updated') } catch (e: any) { toast(e?.response?.data?.message || 'Could not change the plan', 'error') } }
   return (
     <div>
-      <PageHeader title="Plan" sub={canEdit ? 'Pick a plan and add what you need on top. Apps that fall outside the plan are switched off; their data is kept.' : 'Your company plan. A system admin can change it.'}
+      <PageHeader title="Plan" sub={canEdit ? 'Pick a plan and add what you need on top. Apps that fall outside the plan are switched off; their data is kept.' : 'Your company plan and add-ons. To change them, write to hello@marichisolutions.com and we will update it.'}
         actions={canEdit ? <button className="btn btn-primary" disabled={!dirty || setPlan.isPending} onClick={save}>{setPlan.isPending ? 'Saving…' : 'Save plan'}</button> : undefined} />
       <div className="chips" role="radiogroup" aria-label="Plan" style={{ marginBottom: 20 }}>
         {cat.data.plans.map((p) => (

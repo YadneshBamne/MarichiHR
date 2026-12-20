@@ -14,7 +14,7 @@ interface AuthContextType {
   // Resolves to an MFA step token when the account needs a TOTP code, otherwise signs in
   login: (email: string, password: string, tenantSlug?: string) => Promise<string | null>
   signup: (input: SignupInput) => Promise<string>
-  verifyMfa: (mfaToken: string, code: string) => Promise<void>
+  verifyMfa: (mfaToken: string, code: string, recoveryCode?: string) => Promise<void>
   exchangeSso: (code: string) => Promise<string | null>
   googleLogin: (credential: string, tenantSlug?: string) => Promise<string | null>
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>
@@ -79,8 +79,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.workspace as string
   }
 
-  const verifyMfa = async (mfaToken: string, code: string) => {
-    startSession((await api.post('/auth/mfa/verify', { mfaToken, code })).data.data)
+  const verifyMfa = async (mfaToken: string, code: string, recoveryCode?: string) => {
+    startSession((await api.post('/auth/mfa/verify', { mfaToken, ...(recoveryCode ? { recoveryCode } : { code }) })).data.data)
   }
 
   const exchangeSso = async (code: string) => startSession((await api.post('/auth/google/exchange', { code })).data.data)

@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import dns from 'dns/promises'
 import net from 'net'
+import https from 'https'
 import { z } from 'zod'
 import { prisma } from '../../infrastructure/database/prisma'
 import { AppError } from '../../shared/utils/AppError'
@@ -37,9 +38,22 @@ export async function assertPublicUrl(raw: string) {
   return u
 }
 
+// The real sender connects to the address that was just checked, not to a fresh DNS answer, so a name that flips to an internal address between the check and the call cannot reach it
+const pinnedSend = (async (url: string, init: any) => {
+  const u = new URL(url)
+  const host = u.hostname.replace(/^\[|\]$/g, '')
+  const ip = net.isIP(host) ? host : (await dns.lookup(host, { all: true })).map((a) => a.address).find((a) => !privateIp(a))
+  if (!ip || privateIp(ip)) throw new Error('Webhook URLs must point to a public address')
+  return new Promise<{ status: number }>((resolve, reject) => {
+    const req = https.request({ method: 'POST', hostname: host, port: u.port || 443, path: u.pathname + u.search, headers: init.headers, servername: net.isIP(host) ? undefined : host, lookup: (_h: string, o: any, cb: any) => (o?.all ? cb(null, [{ address: ip, family: net.isIPv4(ip) ? 4 : 6 }]) : cb(null, ip, net.isIPv4(ip) ? 4 : 6)), signal: init.signal }, (res) => { res.resume(); resolve({ status: res.statusCode ?? 0 }) })
+    req.on('error', reject)
+    req.end(init.body)
+  })
+}) as unknown as typeof fetch
+
 // The request sender; tests replace it so no real request leaves the machine
-let send: typeof fetch = (...a) => fetch(...a)
-export const setWebhookFetch = (f: typeof fetch | null) => { send = f ?? ((...a) => fetch(...a)) }
+let send: typeof fetch = pinnedSend
+export const setWebhookFetch = (f: typeof fetch | null) => { send = f ?? pinnedSend }
 
 export const sign = (secret: string, ts: number, body: string) => crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex')
 

@@ -205,7 +205,8 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
     const starter = await call('POST', '/salary/structures/starter', fiona)
     const structureId = starter.data.id || starter.data.structure?.id
     const ct = await call('POST', '/leave/contracts', fiona, { employeeId: ids.rita, ctcAnnual: 120000, wageMonthly: 10000, currency: 'ZMW', effectiveFrom: '2024-01-01', salaryStructureId: structureId })
-    for (const step of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${ct.data.id}/${step}`, fiona, {})
+    for (const step of ['draft', 'confirm']) await call('POST', `/leave/contracts/${ct.data.id}/${step}`, fiona, {})
+    await call('POST', `/leave/contracts/${ct.data.id}/activate`, gina, {}) // a second Payroll admin activates
     // Bob: a backdated exit
     const bobBody = { employeeId: ids.bob, exitType: 'resignation', reason: 'Left already', noticeDate: iso(inDays(-20)), lastWorkingDate: iso(inDays(-2)), clearance: { IT: uid.gina, FINANCE: uid.fiona, ADMIN: uid.paul } }
     const noFlag = await call('POST', '/exits', owner, bobBody)

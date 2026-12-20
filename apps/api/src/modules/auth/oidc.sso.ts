@@ -108,9 +108,11 @@ ssoRouter.get('/callback', asyncHandler(async (req, res) => {
     const tok: any = await tr.json().catch(() => ({}))
     if (!tr.ok || !tok.id_token) return fail(res, 'provider_error')
     const claims = await verifyIdToken(tok.id_token, d, cfg.clientId, st.nonce)
-    const email = String(claims.email || claims.preferred_username || claims.upn || '').trim().toLowerCase()
+    // only the email claim: a username claim (preferred_username, upn) can be chosen by the person, so it must never pick the account
+    const email = String(claims.email || '').trim().toLowerCase()
     if (!email.includes('@')) return fail(res, 'no_email')
-    if (claims.email_verified === false) return fail(res, 'email_unverified')
+    // a provider that does not say the email is verified is only trusted when the company limited sign-in to its own domains
+    if (claims.email_verified === false || (claims.email_verified !== true && !cfg.allowedDomains.length)) return fail(res, 'email_unverified')
     if (cfg.allowedDomains.length && !cfg.allowedDomains.includes(email.split('@')[1])) return fail(res, 'domain_not_allowed')
     const user: any = await User.findOne({ tenantId: st.tenantId, email, active: true }).collation({ locale: 'en', strength: 2 }).lean()
     if (!user) return fail(res, 'no_account') // nobody is created by signing in: HR adds the person first

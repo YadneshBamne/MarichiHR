@@ -28,6 +28,7 @@ authRouter.put('/me/locale', authenticate, validate(z.object({ body: z.object({ 
 authRouter.post('/mfa/verify', validate(MfaVerifySchema), authController.mfaVerify)
 authRouter.post('/mfa/setup', authenticate, authController.mfaSetup)
 authRouter.post('/mfa/enable', authenticate, validate(MfaCodeSchema), authController.mfaEnable)
+authRouter.post('/mfa/recovery-codes', authenticate, validate(MfaCodeSchema), authController.mfaRecoveryCodes)
 authRouter.post('/mfa/disable', authenticate, validate(MfaCodeSchema), authController.mfaDisable)
 
 // ─── GOOGLE SSO ───────────────────────────────────────────────

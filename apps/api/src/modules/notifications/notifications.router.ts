@@ -1,3 +1,4 @@
+import { redis } from '../../infrastructure/cache/redis'
 import { Router } from 'express'
 import { z } from 'zod'
 import { authenticate } from '../../middleware/auth.middleware'
@@ -125,5 +126,9 @@ systemRouter.get('/email-check', asyncHandler(async (_req, res) => {
 systemRouter.post('/jobs/:name/run', asyncHandler(async (req, res) => {
   const def = JOBS[String(req.params.name)]
   if (!def) throw new AppError('Unknown job', 404)
+  // heavy jobs: at most 6 runs a minute per company and job
+  const k = `jobrun:${req.user!.tenantId}:${req.params.name}`
+  const n = await redis.multi().incr(k).expire(k, 60).exec().then((r) => Number(r?.[0]?.[1] ?? 0)).catch(() => 0)
+  if (n > 6) throw new AppError('This job was run too often just now. Wait a minute and try again.', 429)
   res.json({ success: true, data: await def.run(req.user!.tenantId) })
 }))

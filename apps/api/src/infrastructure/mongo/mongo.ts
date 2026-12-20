@@ -35,7 +35,7 @@ export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   logoUrl: S, ssoProvider: S, legalName: S, industry: S, companySize: S, primaryCountry: S,
   notifySettings: Schema.Types.Mixed, notifyUsage: Schema.Types.Mixed, // the company's choices for email, WhatsApp and phone alerts; WhatsApp messages used this month
   employerNumbers: Schema.Types.Mixed, // the company's registration numbers with ZRA, NAPSA, NHIMA and WCFCB, printed in the statutory files
-  payrollChangeLimitPct: N, payrollApprovals: S, payrollBlockFinalise: B, expenseMaxAgeDays: N, salarySignoffPct: N, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
+  payrollChangeLimitPct: N, payrollApprovals: S, payrollBlockFinalise: B, expenseMaxAgeDays: N, salarySignoffPct: N, mfaRequiredForAdmins: B, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
   payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; empty keeps cents
   attendanceStartsOn: S, // YYYY-MM-DD: the nightly job marks nobody absent before this day
   address: S, poBox: S, phone: S, mobile: S, contactEmail: S, website: S, hiddenNav: { type: [S], default: [] }, // shown on payslips; hiddenNav = menu items this company does not want
@@ -56,7 +56,7 @@ const UserRoleSub = new Schema<any>({
 export const User = model('User', 'users', {
   tenantId: { type: S, required: true }, email: { type: S, required: true }, passwordHash: S, fullName: { type: S, required: true },
   phone: S, avatarUrl: S, active: { type: B, default: true }, archivedAt: D, archivedBy: S, archiveReason: S, lastLoginAt: D,
-  mfaEnabled: { type: B, default: false }, mfaSecret: S, mfaLastStep: N, googleSub: S, tourDoneAt: D,
+  mfaEnabled: { type: B, default: false }, mfaSecret: S, mfaLastStep: N, mfaRecovery: [S], googleSub: S, tourDoneAt: D,
   mustChangePassword: { type: B, default: false }, locale: S, hrScopeUnitIds: { type: [S], default: [] },
   notifyPrefs: { type: Schema.Types.Mixed, default: {} }, userRoles: { type: [UserRoleSub], default: [] },
 }, [

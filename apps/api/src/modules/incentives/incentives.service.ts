@@ -130,7 +130,7 @@ export const incentiveService = {
     if (type.maxAmount != null && body.amount > Number(type.maxAmount)) throw new AppError(`${type.name} is capped at ${Number(type.maxAmount)}`, 400)
     const budget = await checkBudget(user, body.amount)
     const i = await prisma.incentive.create({ data: { tenantId: user.tenantId, employeeId: emp.id, typeId: type.id, amount: body.amount, currency: tenant?.baseCurrency ?? 'USD', reason: body.reason, nominatedByUserId: user.userId } })
-    try { await assertWithinBudgetAfter(user) } catch (e) { await prisma.incentive.delete({ where: { id: i.id } }); throw e }
+    try { await assertWithinBudgetAfter(user, i.id) } catch (e) { await prisma.incentive.delete({ where: { id: i.id } }); throw e }
     await audit(user, 'INCENTIVE_NOMINATED', i.id, { employeeId: emp.id, type: type.name, amount: body.amount })
     if (budget) await budgetAlerts(user, budget.id)
     const hrs = (await userIdsWithRole(user.tenantId, 'hr_admin')).filter((id) => id !== user.userId)

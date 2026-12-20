@@ -29,7 +29,12 @@ const ymd = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d ?? '
 // The fields a rule on this trigger may use
 export const fieldsOf = (trigger: string) => [...TRIGGER[trigger].fields, ...(TRIGGER[trigger].person ? EMPLOYEE_FIELDS : [])]
 
-function checkRule(r: RuleInput) {
+// Triggers that carry what someone is paid: only a Payroll admin may build rules on them (HR never sees pay)
+const PAY_TRIGGERS = ['payslip.released', 'fnf.paid']
+const mayUsePay = (u: AccessUser) => u.roleIds.includes('payroll_admin')
+
+function checkRule(r: RuleInput, u: AccessUser) {
+  if (PAY_TRIGGERS.includes(r.trigger) && !mayUsePay(u)) throw new AppError('Only Payroll admins can build rules on pay events', 403)
   const allowed = new Map(fieldsOf(r.trigger).map((f) => [f.key, f]))
   for (const c of r.conditions) {
     const f = allowed.get(c.field)
@@ -169,15 +174,15 @@ export async function publishPeopleDates(tenantId: string) {
 export const automationService = {
   catalog(user: AccessUser) {
     assertAdmin(user)
-    return { triggers: TRIGGERS.map((t) => ({ key: t.key, label: t.label, group: t.group, person: t.person, fields: fieldsOf(t.key) })), ops: OPS, recipients: RECIPIENTS }
+    return { triggers: TRIGGERS.filter((t) => !PAY_TRIGGERS.includes(t.key) || mayUsePay(user)).map((t) => ({ key: t.key, label: t.label, group: t.group, person: t.person, fields: fieldsOf(t.key) })), ops: OPS, recipients: RECIPIENTS }
   },
   async list(user: AccessUser) {
     assertAdmin(user)
-    return prisma.automationRule.findMany({ where: { tenantId: user.tenantId }, orderBy: [{ active: 'desc' }, { name: 'asc' }] })
+    return prisma.automationRule.findMany({ where: { tenantId: user.tenantId, ...(mayUsePay(user) ? {} : { trigger: { notIn: PAY_TRIGGERS } }) }, orderBy: [{ active: 'desc' }, { name: 'asc' }] })
   },
   async save(user: AccessUser, body: RuleInput, id?: string) {
     assertAdmin(user)
-    checkRule(body)
+    checkRule(body, user)
     for (const a of body.actions) if (a.type === 'task' && !['employee', 'manager'].includes(a.assignTo) && !(await prisma.employee.findFirst({ where: { id: a.assignTo, tenantId: user.tenantId, active: true }, select: { id: true } }))) throw new AppError('The person to assign the task to was not found', 404)
     const data = { name: body.name, trigger: body.trigger, conditions: body.conditions, actions: body.actions, active: body.active }
     if (id) {
@@ -199,11 +204,11 @@ export const automationService = {
   // Dry run against a recent real event of this trigger: would the conditions match, and what would the message say?
   async test(user: AccessUser, body: RuleInput) {
     assertAdmin(user)
-    checkRule(body)
+    checkRule(body, user)
     const e = await prisma.domainEvent.findFirst({ where: { tenantId: user.tenantId, eventType: body.trigger }, orderBy: { createdAt: 'desc' } })
     if (!e) return { event: null, message: 'No event of this kind has happened yet in your company, so there is nothing to test against.' }
     const { ctx } = await contextFor(e)
     const ok = matches(body.conditions, ctx, new Map(fieldsOf(body.trigger).map((f) => [f.key, f.type])))
-    return { event: { id: e.id, at: e.createdAt }, matches: ok, context: ctx, preview: body.actions.map((a) => (a.type === 'notify' ? { type: a.type, to: a.to, title: fill(a.title, ctx), body: fill(a.body, ctx) } : { type: a.type, title: fill(a.title, ctx) })) }
+    return { event: { id: e.id, at: e.createdAt }, matches: ok, preview: body.actions.map((a) => (a.type === 'notify' ? { type: a.type, to: a.to, title: fill(a.title, ctx), body: fill(a.body, ctx) } : { type: a.type, title: fill(a.title, ctx) })) }
   },
 }

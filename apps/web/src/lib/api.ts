@@ -72,6 +72,11 @@ api.interceptors.response.use(
       window.location.href = '/dashboard' // the shell shows the policies to accept
       return Promise.reject(error)
     }
+    // the company requires two-step sign-in for admins: go and set it up
+    if (error.response?.status === 403 && error.response?.data?.code === 'MFA_SETUP_REQUIRED' && window.location.pathname !== '/security') {
+      window.location.href = '/security'
+      return Promise.reject(error)
+    }
     if (error.response?.status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED' && window.location.pathname !== '/change-password') {
       window.location.href = '/change-password'
       return Promise.reject(error)

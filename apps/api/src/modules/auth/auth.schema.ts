@@ -21,8 +21,9 @@ export const RefreshSchema = z.object({
 export const MfaVerifySchema = z.object({
   body: z.object({
     mfaToken: z.string().min(1),
-    code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'),
-  }).strict(),
+    code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code').optional(),
+    recoveryCode: z.string().trim().min(8).max(20).optional(),
+  }).strict().refine((b) => !!b.code || !!b.recoveryCode, { message: 'Enter the 6-digit code or a recovery code' }),
 })
 
 export const MfaCodeSchema = z.object({
