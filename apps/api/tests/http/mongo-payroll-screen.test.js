@@ -43,7 +43,7 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 200)}`
     await bank(mary)
     const st = await call('POST', '/salary/structures/starter', fiona)
     const structureId = st.data.id || st.data.structure?.id
-    const contract = async (id, wage, tok = fiona) => { const c = await call('POST', '/leave/contracts', tok, { employeeId: id, ctcAnnual: wage * 12, wageMonthly: wage, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: structureId }); for (const s of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok, {}) }
+    const contract = async (id, wage, tok = fiona) => { const c = await call('POST', '/leave/contracts', tok, { employeeId: id, ctcAnnual: wage * 12, wageMonthly: wage, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: structureId }); for (const s of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok, {}); await call('POST', `/leave/contracts/${c.data.id}/activate`, tok === fiona ? gina : fiona, {}) }
     await contract(mary, 10000); await contract(nob, 12000)
 
     // ── settings

@@ -19,8 +19,9 @@ export default function PayrollSettingsPage() {
   const { hasRole } = useAuth()
   const s = usePayrollSettings()
   const [limit, setLimit] = useState('')
+  const [rise, setRise] = useState('')
   const [ask, setAsk] = useState<null | 'one' | 'two'>(null)
-  useEffect(() => { if (s.data) setLimit(String(s.data.changeLimitPct)) }, [s.data])
+  useEffect(() => { if (s.data) { setLimit(String(s.data.changeLimitPct)); setRise(String(s.data.signoffPct ?? 25)) } }, [s.data])
   const put = useMutation({ mutationFn: async (b: object) => (await api.put('/payroll/settings', b)).data.data, onSuccess: () => { toast('Saved'); qc.invalidateQueries({ queryKey: ['payroll-settings'] }) }, onError: (e) => toast(errMsg(e), 'error') })
   const canLimit = hasRole('payroll_admin') || hasRole('system_admin')
   const d = s.data
@@ -54,6 +55,13 @@ export default function PayrollSettingsPage() {
               <p className="dim" style={{ fontSize: 13, marginTop: 2 }}>If this is on, a payroll cannot be finalised while anyone has no bank details, or bank details nobody has checked yet. You see who, fix it, then finalise. If it is off, you get a warning only. Switch it on once your bank details are all in.</p>
             </div>
             <Switch on={d.blockFinalise} label="Stop Finalise when someone would not be paid by bank" disabled={!canLimit || put.isPending} onChange={(v) => put.mutate({ blockFinalise: v })} />
+          </section>
+        )}
+        {d && (
+          <section className="card" style={{ padding: 20, display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 260 }}><h2 style={{ fontSize: 18 }}>Big pay rises need a System admin</h2><p className="dim" style={{ fontSize: 13, marginTop: 2 }}>A salary revision that raises someone's pay by more than this must be signed off by a System admin before a Payroll admin can approve it. Put 0 to switch this off. Only a System admin can change it.</p></div>
+            <div className="field"><label htmlFor="ps-rise">More than (%)</label><input id="ps-rise" className="input" type="number" min={0} max={1000} value={rise} disabled={!hasRole('system_admin')} onChange={(e) => setRise(e.target.value)} style={{ width: 110 }} /></div>
+            <button className="btn btn-primary" disabled={!hasRole('system_admin') || put.isPending || Number(rise) === (d.signoffPct ?? 25) || !(Number(rise) >= 0 && Number(rise) <= 1000)} onClick={() => put.mutate({ signoffPct: Number(rise) })}>Save</button>
           </section>
         )}
         <CompanyNumbers />

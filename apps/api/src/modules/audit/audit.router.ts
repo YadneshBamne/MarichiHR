@@ -20,8 +20,10 @@ const Query = z.object({
 
 // Never show secrets, whatever a module wrote
 const SECRET = /password|secret|token|accountno|bankaccount(?!last4)|mfa(?!enabled)/i
-const redact = (v: unknown): unknown =>
-  Array.isArray(v) ? v.map(redact) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, SECRET.test(k) ? '••••' : redact(x)])) : v
+// Pay figures are for Payroll and Compliance only: HR reads this log too, and must not be able to work out anyone's salary from it
+const PAY = /wage|ctc|salary(?!structure)|arrear|increase|amount|^from$|^to$|changepct/i
+const redactFor = (hidePay: boolean) => { const f = (v: unknown): unknown => Array.isArray(v) ? v.map(f) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as object).map(([k, x]) => [k, SECRET.test(k) || (hidePay && PAY.test(k)) ? '••••' : f(x)])) : v; return f }
+const canSeePay = (roles: string[]) => roles.some((r) => r === 'payroll_admin' || r === 'compliance_officer')
 
 // Field-level before/after; values that aren't objects are shown whole
 function changes(oldValue: unknown, newValue: unknown) {
@@ -66,7 +68,8 @@ async function labels(tenantId: string, rows: { entityType: string; entityId: st
   return out
 }
 
-async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number) {
+async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number, roles: string[]) {
+  const redact = redactFor(!canSeePay(roles))
   const rows = await prisma.auditLog.findMany({
     where: where(tenantId, q),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -98,7 +101,7 @@ auditRouter.use(authenticate, requirePermission('audit:read'))
 
 auditRouter.get('/', validate(Query), asyncHandler(async (req, res) => {
   const q = req.query as any
-  res.json({ success: true, data: await page(req.user!.tenantId, q, Number(q.limit) || 50) })
+  res.json({ success: true, data: await page(req.user!.tenantId, q, Number(q.limit) || 50, req.user!.roleIds) })
 }))
 
 // Filter choices: the areas and actions that exist, and who has done something
@@ -114,7 +117,7 @@ auditRouter.get('/facets', asyncHandler(async (req, res) => {
 }))
 
 auditRouter.get('/export', validate(Query), asyncHandler(async (req, res) => {
-  const { items } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, 5000)
+  const { items } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, 5000, req.user!.roleIds)
   const lines = [['Time (UTC)', 'Who', 'Action', 'Area', 'Record', 'Record id', 'Changes', 'IP'].join(',')]
   for (const r of items) lines.push([r.at.toISOString(), r.user?.name ?? 'System', r.action, r.entityType, r.entity ?? '', r.entityId, r.changes.map((c) => `${c.field}: ${JSON.stringify(c.from)} -> ${JSON.stringify(c.to)}`).join('; '), r.ipAddress ?? ''].map(csvCell).join(','))
   await prisma.auditLog.create({ data: { tenantId: req.user!.tenantId, userId: req.user!.userId, action: 'AUDIT_LOG_EXPORTED', entityType: 'audit_log', entityId: req.user!.tenantId, newValue: { rows: items.length, filters: req.query as any } } })

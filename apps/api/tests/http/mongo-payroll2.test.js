@@ -47,7 +47,8 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 220)}`
     const structureId = st.data.id || st.data.structure?.id
     for (const [id, wage] of [[maryId, 10000], [danielId, 20000]]) {
       const c = await call('POST', '/leave/contracts', fiona, { employeeId: id, ctcAnnual: wage * 12, wageMonthly: wage, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: structureId })
-      for (const step of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${step}`, fiona, {})
+      for (const step of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${step}`, fiona, {})
+      await call('POST', `/leave/contracts/${c.data.id}/activate`, gina, {}) // a second Payroll admin activates
     }
     const cyc = await call('POST', '/payroll/cycles', fiona, { payPeriodStart: '2026-11-01', payPeriodEnd: '2026-11-30' })
     const cid = cyc.data.id
@@ -99,6 +100,9 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 220)}`
     check(rv.status === 201, `payroll proposes a revision for Mary (${short(rv).slice(0, 140)})`)
     check((await call('POST', '/salary-revisions', mary, { employeeId: maryId, newCtcAnnual: 1, newWageMonthly: 1, effectiveFrom: '2026-12-01', reason: 'Raise me' })).status === 403, 'an employee cannot')
     check((await call('POST', `/salary-revisions/${rv.data?.id}/approve`, fiona, {})).status === 403, 'the proposer cannot approve')
+    check((await call('POST', `/salary-revisions/${rv.data?.id}/approve`, gina, {})).status === 409, 'a 50% rise needs a System admin first')
+    check((await call('POST', `/salary-revisions/${rv.data?.id}/signoff`, fiona, {})).status === 403, 'only a System admin signs it off')
+    check((await call('POST', `/salary-revisions/${rv.data?.id}/signoff`, owner, {})).status === 200, 'the System admin signs it off')
     const ap = await call('POST', `/salary-revisions/${rv.data?.id}/approve`, gina, { note: 'Agreed' })
     check(ap.status === 200, `a different payroll admin approves (${short(ap).slice(0, 140)})`)
     const newContract = await db.collection('employee_contracts').findOne({ employeeId: maryId, wageMonthly: 15000 })

@@ -47,7 +47,8 @@ const nextMonday = () => { const d = new Date(); d.setUTCDate(d.getUTCDate() + 7
     const structureId = st.data.id || st.data.structure?.id
     for (const [id, wage] of [[maryId, 10000], [danielId, 20000]]) {
       const c = await call('POST', '/leave/contracts', fiona, { employeeId: id, ctcAnnual: wage * 12, wageMonthly: wage, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: structureId })
-      for (const step of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${step}`, fiona, {})
+      for (const step of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${step}`, fiona, {})
+      await call('POST', `/leave/contracts/${c.data.id}/activate`, gina, {})
     }
     await sleep(1500)
 

@@ -44,7 +44,8 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 150)}`
     const st = await call('POST', '/salary/structures/starter', tok.Fiona); const sid = st.data.id || st.data.structure?.id
     for (const n of ['Ann', 'Ben', 'Cara']) {
       const c = await call('POST', '/leave/contracts', tok.Fiona, { employeeId: ids[n], ctcAnnual: 120000, wageMonthly: 10000, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: sid })
-      for (const s of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok.Fiona, {})
+      for (const s of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok.Fiona, {})
+      await call('POST', `/leave/contracts/${c.data.id}/activate`, tok.Gina, {}) // a second Payroll admin activates
     }
     const bankName = (await db.collection('master_values').findOne({ tenantId, list: 'bank', active: true })).code
     const notices = async (who) => (await call('GET', '/notifications?limit=50', tok[who])).data.items

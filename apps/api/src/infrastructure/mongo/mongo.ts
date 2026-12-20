@@ -35,7 +35,7 @@ export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   logoUrl: S, ssoProvider: S, legalName: S, industry: S, companySize: S, primaryCountry: S,
   notifySettings: Schema.Types.Mixed, notifyUsage: Schema.Types.Mixed, // the company's choices for email, WhatsApp and phone alerts; WhatsApp messages used this month
   employerNumbers: Schema.Types.Mixed, // the company's registration numbers with ZRA, NAPSA, NHIMA and WCFCB, printed in the statutory files
-  payrollChangeLimitPct: N, payrollApprovals: S, payrollBlockFinalise: B, expenseMaxAgeDays: N, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
+  payrollChangeLimitPct: N, payrollApprovals: S, payrollBlockFinalise: B, expenseMaxAgeDays: N, salarySignoffPct: N, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
   payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; empty keeps cents
   attendanceStartsOn: S, // YYYY-MM-DD: the nightly job marks nobody absent before this day
   address: S, poBox: S, phone: S, mobile: S, contactEmail: S, website: S, hiddenNav: { type: [S], default: [] }, // shown on payslips; hiddenNav = menu items this company does not want
@@ -137,7 +137,7 @@ const TransitionSub = new Schema<any>({ _id: { type: S, default: uuid }, fromSta
 export const EmployeeContract = model('EmployeeContract', 'employee_contracts', {
   tenantId: { type: S, required: true }, employeeId: { type: S, required: true }, ctcAnnual: { type: N, required: true }, wageMonthly: { type: N, required: true }, currency: { type: S, required: true },
   variablePayPercent: { type: N, default: 0 }, components: Schema.Types.Mixed, noticePeriodDays: { type: N, default: 30 }, effectiveFrom: { type: D, required: true }, effectiveUntil: D, salaryStructureId: S, gradeBandId: S,
-  revisionReason: S, status: { type: S, default: 'new' }, stateChangedAt: D, stateChangedBy: S, expiryAlertSent: { type: B, default: false }, active: { type: B, default: true },
+  revisionReason: S, createdBy: S, status: { type: S, default: 'new' }, stateChangedAt: D, stateChangedBy: S, expiryAlertSent: { type: B, default: false }, active: { type: B, default: true },
   stateTransitions: { type: [TransitionSub], default: [] },
 }, [[{ tenantId: 1, status: 1 }], [{ employeeId: 1, status: 1 }], [{ salaryStructureId: 1 }]])
 

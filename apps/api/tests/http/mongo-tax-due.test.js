@@ -34,7 +34,8 @@ async function login(owner, id, email, roles) {
     const fiona = await login(owner, fid, `fiona${stamp}@example.com`, ['payroll_admin']), gina = await login(owner, gid, `gina${stamp}@example.com`, ['payroll_admin'])
     const st = await call('POST', '/salary/structures/starter', fiona); const sid = st.data.id || st.data.structure?.id
     const c = await call('POST', '/leave/contracts', fiona, { employeeId: aid, ctcAnnual: 120000, wageMonthly: 10000, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: sid })
-    for (const s of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, fiona, {})
+    for (const s of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, fiona, {})
+    await call('POST', `/leave/contracts/${c.data.id}/activate`, gina, {})
     const cid = (await call('POST', '/payroll/cycles', fiona, { payPeriodStart: '2026-09-01', payPeriodEnd: '2026-09-30' })).data.id
     // the checklist before the run: an unconfirmed rate is named, and does not stop the run
     const pre = (await call('GET', `/payroll/cycles/${cid}/precheck`, fiona)).data

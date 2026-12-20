@@ -50,7 +50,8 @@ const short = (r) => `${r.status} ${JSON.stringify(r.body).slice(0, 150)}`
     const structureId = st.data.id || st.data.structure?.id
     for (const n of ['Ann', 'Ben']) { // Cara has no contract on purpose
       const c = await call('POST', '/leave/contracts', tok.Fiona, { employeeId: ids[n], ctcAnnual: 120000, wageMonthly: 10000, currency: 'ZMW', effectiveFrom: '2026-01-01', salaryStructureId: structureId })
-      for (const s of ['draft', 'confirm', 'activate']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok.Fiona, {})
+      for (const s of ['draft', 'confirm']) await call('POST', `/leave/contracts/${c.data.id}/${s}`, tok.Fiona, {})
+      await call('POST', `/leave/contracts/${c.data.id}/activate`, tok.Gina, {}) // a second Payroll admin activates
     }
     const cats = (await call('GET', '/expenses/categories', tok.Ann)).data
     const travel = cats.find((c) => c.code === 'TRAVEL') ?? cats[0]

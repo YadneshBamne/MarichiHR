@@ -192,8 +192,8 @@ const ymdDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
 export const CreateContractSchema = z.object({
   body: z.object({
     employeeId: z.string().uuid(),
-    ctcAnnual: z.number().nonnegative(),
-    wageMonthly: z.number().positive(),
+    ctcAnnual: z.number().nonnegative().max(1_200_000_000),
+    wageMonthly: z.number().positive().max(100_000_000).refine((v) => Math.round(v * 100) / 100 === v, 'Use at most two decimal places'),
     currency: z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter currency code'),
     variablePayPercent: z.number().min(0).max(100).optional(),
     // per-person fixed pay amounts a salary rule can read as contract.comp.<CODE> (e.g. TRANSPORT, LUNCH)
@@ -204,7 +204,7 @@ export const CreateContractSchema = z.object({
     salaryStructureId: z.string().uuid().optional(),
     gradeBandId: z.string().uuid().optional(),
     revisionReason: z.string().trim().max(500).optional(),
-  }).strict().refine((b) => !b.effectiveUntil || b.effectiveUntil >= b.effectiveFrom, 'effectiveUntil must be on or after effectiveFrom'),
+  }).strict().refine((b) => !b.effectiveUntil || b.effectiveUntil >= b.effectiveFrom, 'effectiveUntil must be on or after effectiveFrom').refine((b) => b.ctcAnnual + 0.01 >= b.wageMonthly * 12, 'The yearly cost cannot be less than twelve times the monthly wage'),
 })
 
 export const ContractTransitionSchema = z.object({

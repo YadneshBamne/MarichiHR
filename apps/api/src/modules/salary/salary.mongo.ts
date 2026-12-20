@@ -60,10 +60,13 @@ async function dryRun(tenantId: string, structureId: string, candidate: RuleInpu
     pythonCode: r.pythonCode, conditionSelect: r.conditionSelect || 'always', conditionExpr: r.conditionExpr, appearsOnPayslip: r.appearsOnPayslip ?? true,
   })
   const today = new Date().toISOString().slice(0, 10)
+  // sample fixed parts: the usual ones, plus every part any rule of this structure reads (so a new rule that reads contract.comp.HOUSING can be checked)
+  const sampleComps: Record<string, number> = { BASIC: sampleWage * 0.6, TRANSPORT: sampleWage * 0.1, LUNCH: sampleWage * 0.1, OTHER: sampleWage * 0.1, NHIS_BASE: sampleWage * 0.6, NO_NAPSA: 0 }
+  for (const r of [...others, candidate] as any[]) for (const [, c] of `${r.pythonCode ?? ''} ${r.conditionExpr ?? ''}`.matchAll(/contract\.comp\.([A-Z][A-Z0-9_]*)/g)) if (!(c in sampleComps)) sampleComps[c] = /^NO_/.test(c) ? 0 : sampleWage * 0.1
   try {
     const result = runPayrollEngine({
       rules: [...others.map((r: any) => toEngine(r, r.categoryCode)), toEngine({ ...candidate, id: replaceRuleId }, category.code)],
-      contract: { wageMonthly: sampleWage, fullWageMonthly: sampleWage, ctcAnnual: sampleWage * 12, variablePayPercent: 0, comp: { BASIC: sampleWage * 0.6, TRANSPORT: sampleWage * 0.1, LUNCH: sampleWage * 0.1, OTHER: sampleWage * 0.1, NHIS_BASE: sampleWage * 0.6, NO_NAPSA: 0 } },
+      contract: { wageMonthly: sampleWage, fullWageMonthly: sampleWage, ctcAnnual: sampleWage * 12, variablePayPercent: 0, comp: sampleComps },
       factor: 1, workingDays: 22, paidDays: 22, lwpDays: 0, extraLines: [],
       inputsByCode: Object.fromEntries(inputCodes.map((c) => [c, 0])),
       statutory: { at: today, tables: await statutoryFor(today, tenantId) },
@@ -79,6 +82,21 @@ async function dryRun(tenantId: string, structureId: string, candidate: RuleInpu
 }
 
 const structureQuery = (tenantId: string, extra: object = {}) => ({ tenantId, ...extra })
+
+// The fixed money parts a structure reads from each contract (contract.comp.CODE), so the contract form can ask for them
+const partsRead = (s: any): string[] => [...new Set(((s.rules ?? []) as any[]).filter((r) => r.active !== false).flatMap((r) => [...`${r.pythonCode ?? ''} ${r.conditionExpr ?? ''}`.matchAll(/contract\.comp\.([A-Z][A-Z0-9_]*)/g)].map((m) => m[1])).filter((c) => !c.startsWith('NO_')))]
+
+// Other rules read a rule by its code (a percentage base, or inside a formula). Removing it, renaming it, or moving it after them would break the next payroll for everyone.
+async function assertRuleChangeSafe(id: string, tenantId: string, change: { code?: string; sequence?: number } | null) {
+  const s: any = await SalaryStructure.findOne({ tenantId, rules: { $elemMatch: { _id: id, active: true } } }).lean()
+  const rule = s?.rules.find((r: any) => r._id === id)
+  if (!rule) return // not found: the caller says so
+  const renamed = !!change && change.code !== undefined && change.code !== rule.code
+  const reads = new RegExp('\\b' + rule.code + '\\b')
+  const users = (s.rules as any[]).filter((r) => r.active !== false && r._id !== id && (reads.test(String(r.pythonCode ?? '')) || reads.test(String(r.conditionExpr ?? '')) || r.amountPercentageBase === rule.code))
+  const broken = change === null || renamed ? users : users.filter((r) => change!.sequence !== undefined && change!.sequence >= r.sequence)
+  if (broken.length) throw new AppError(`${rule.name} (${rule.code}) is used by ${broken.map((r) => r.name).join(', ')}. ${change === null ? 'Remove or change those first.' : renamed ? 'Changing its code would break them.' : 'It must stay before them in the order.'}`, 409)
+}
 
 export const salaryService = {
   async listStructureTypes(tenantId: string) {
@@ -104,7 +122,7 @@ export const salaryService = {
     const types: any[] = await SalaryStructureType.find({ _id: { $in: rows.map((s: any) => s.structureTypeId) } }).lean()
     const counts: any[] = await EmployeeContract.aggregate([{ $match: { tenantId, salaryStructureId: { $in: rows.map((s: any) => s._id) } } }, { $group: { _id: '$salaryStructureId', n: { $sum: 1 } } }])
     const T = new Map(types.map((t) => [t._id, t])), C = new Map(counts.map((c) => [c._id, c.n]))
-    return rows.map((s: any) => ({ ...ser({ ...s, rules: undefined }), structureType: T.get(s.structureTypeId) && { id: s.structureTypeId, name: T.get(s.structureTypeId).name, wageType: T.get(s.structureTypeId).wageType }, rules: activeRules(s).map((r: any) => ruleView(r, cats)), _count: { contracts: C.get(s._id) ?? 0 } }))
+    return rows.map((s: any) => ({ ...ser({ ...s, rules: undefined }), parts: partsRead(s), structureType: T.get(s.structureTypeId) && { id: s.structureTypeId, name: T.get(s.structureTypeId).name, wageType: T.get(s.structureTypeId).wageType }, rules: activeRules(s).map((r: any) => ruleView(r, cats)), _count: { contracts: C.get(s._id) ?? 0 } }))
   },
 
   async getStructureById(id: string, tenantId: string) {
@@ -157,6 +175,7 @@ export const salaryService = {
   },
 
   async updateRule(id: string, tenantId: string, data: Partial<CreateSalaryRuleDto>) {
+    await assertRuleChangeSafe(id, tenantId, data)
     const s: any = await SalaryStructure.findOne({ tenantId, rules: { $elemMatch: { _id: id, active: true } } }).lean()
     const rule = s?.rules.find((r: any) => r._id === id)
     if (!rule) throw new AppError('Salary rule not found', 404)
@@ -171,6 +190,7 @@ export const salaryService = {
   },
 
   async deleteRule(id: string, tenantId: string) {
+    await assertRuleChangeSafe(id, tenantId, null)
     const r = await SalaryStructure.updateOne({ tenantId, 'rules._id': id }, { $set: { 'rules.$[r].active': false } }, { arrayFilters: [{ 'r._id': id }] })
     if (!r.matchedCount) throw new AppError('Salary rule not found', 404)
     return { id, active: false }
@@ -189,6 +209,10 @@ export const salaryService = {
     if (!band) throw new AppError('Grade band not found', 404)
     const merged = { ...band, ...data }
     if (!(merged.salaryMin <= merged.salaryMid && merged.salaryMid <= merged.salaryMax)) throw new AppError('Band must satisfy min ≤ mid ≤ max', 400)
+    if (data.active === false) {
+      const live = await EmployeeContract.countDocuments({ gradeBandId: id, active: true, status: { $in: ['new', 'draft', 'confirmed', 'running'] } })
+      if (live) throw new AppError(`${live} live contract(s) use this grade band: move them first`, 409)
+    }
     return ser(await uniq(GradeBand.findOneAndUpdate({ _id: id, tenantId }, { $set: data }, { returnDocument: 'after' }).lean(), 'A grade band'))
   },
 
@@ -213,11 +237,17 @@ export const salaryService = {
   },
 
   async createInputType(tenantId: string, data: { name: string; code: string; category: string; description?: string }) {
-    return ser((await PayrollInputType.create({ tenantId, ...data, active: true })).toObject())
+    try { return ser((await PayrollInputType.create({ tenantId, ...data, active: true })).toObject()) } catch (err: any) {
+      if (err?.code === 11000) throw new AppError('An input type with this code already exists', 409)
+      throw err
+    }
   },
 
   async linkContractToStructure(contractId: string, tenantId: string, salaryStructureId: string, gradeBandId?: string) {
-    if (!(await EmployeeContract.exists({ _id: contractId, tenantId }))) throw new AppError('Contract not found', 404)
+    const current: any = await EmployeeContract.findOne({ _id: contractId, tenantId }).select('status salaryStructureId employeeId').lean()
+    if (!current) throw new AppError('Contract not found', 404)
+    // Changing how a running contract is paid is a salary revision (a second person approves it), not a quiet edit
+    if (current.salaryStructureId && current.salaryStructureId !== salaryStructureId && ['running', 'expired', 'closed', 'cancelled'].includes(current.status)) throw new AppError('This contract is already being paid by another salary structure. To change it, raise a salary revision, which a second Payroll admin approves.', 409)
     const structure: any = await SalaryStructure.findOne({ _id: salaryStructureId, tenantId }).lean()
     if (!structure) throw new AppError('Salary structure not found', 404)
     let band: any = null

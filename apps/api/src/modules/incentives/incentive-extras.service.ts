@@ -218,8 +218,14 @@ export const incentiveExtras = {
     if (points > balance) throw new AppError(`You have ${balance} points`, 400)
     const [type, tenant] = await Promise.all([typeByCode(u.tenantId, 'KUDOS', 'Kudos points', 'Kudos points redeemed for pay'), prisma.tenant.findUnique({ where: { id: u.tenantId }, select: { baseCurrency: true } })])
     const amount = round2(points * s.pointValue)
+    if (amount > 100_000_000) throw new AppError('That is more than one award can be worth. Redeem fewer points.', 400)
     const i = await prisma.incentive.create({ data: { tenantId: u.tenantId, employeeId: u.employeeId, typeId: type.id, amount, currency: tenant?.baseCurrency ?? 'USD', reason: `Redeemed ${points} kudos points`, nominatedByUserId: u.userId, formula: `${points} points × ${s.pointValue} per point`, formulaInputs: { points, pointValue: s.pointValue } } })
-    await prisma.kudosPoint.create({ data: { tenantId: u.tenantId, employeeId: u.employeeId, points: -points, reason: 'Redeemed', incentiveId: i.id } })
+    const taken = await prisma.kudosPoint.create({ data: { tenantId: u.tenantId, employeeId: u.employeeId, points: -points, reason: 'Redeemed', incentiveId: i.id } })
+    // two redemptions at once could both pass the balance check above: count again now and undo this one if the points are not there
+    if ((await pointsBalance(u.tenantId, u.employeeId)).balance < 0) {
+      await prisma.kudosPoint.delete({ where: { id: taken.id } }); await prisma.incentive.delete({ where: { id: i.id } })
+      throw new AppError('Your points were just used by another request. Check your balance and try again.', 409)
+    }
     await audit(u, 'KUDOS_POINTS_REDEEMED', 'incentive', i.id, { points, amount })
     await tellHR(u, 'Kudos points to approve', `${points} points = ${amount.toLocaleString()} ${i.currency}`, i.id)
     return { incentiveId: i.id, amount }
@@ -242,6 +248,15 @@ export async function checkBudget(u: AccessUser, amount: number) {
   const { used } = await usedBy(u.tenantId, u.userId, b.periodStart, b.periodEnd)
   if (used + amount > Number(b.amount) + 0.001) throw new AppError(`That is over your incentive budget: ${round2(Number(b.amount) - used).toLocaleString()} left until ${day(b.periodEnd)}`, 400)
   return b
+}
+// After the nomination is saved: two nominations at once could both have passed the check above, so count again with this one in
+export async function assertWithinBudgetAfter(u: AccessUser) {
+  if (has(u, 'hr_admin') || !u.employeeId) return
+  const today = new Date(`${day(new Date())}T00:00:00Z`)
+  const b = await prisma.incentiveBudget.findFirst({ where: { tenantId: u.tenantId, managerEmployeeId: u.employeeId, periodStart: { lte: today }, periodEnd: { gte: today } } })
+  if (!b) return
+  const { used } = await usedBy(u.tenantId, u.userId, b.periodStart, b.periodEnd)
+  if (used > Number(b.amount) + 0.001) throw new AppError('That is over your incentive budget: another nomination was made at the same moment.', 400)
 }
 export async function budgetAlerts(u: AccessUser, budgetId: string) {
   const b = await prisma.incentiveBudget.findFirst({ where: { id: budgetId, tenantId: u.tenantId } })

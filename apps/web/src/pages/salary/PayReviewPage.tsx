@@ -96,7 +96,7 @@ function ManagerReview({ cycleId }: { cycleId: string }) {
           <span>Budget <strong>{money(t.budget, t.currency)}</strong></span>
           <span>Used <strong>{money(t.used, t.currency)}</strong></span>
         </>}
-        <span className={`pill ${t.overBudget ? 'danger' : 'ok'}`}>{t.usedOfBudgetPercent}% of budget{t.overBudget ? ' · over budget' : ''}</span>
+        {t.usedOfBudgetPercent == null ? <span className="dim">Budget use shows once at least 3 people have a recommendation, so no one's pay can be worked out.</span> : <span className={`pill ${t.overBudget ? 'danger' : 'ok'}`}>{t.usedOfBudgetPercent}% of budget{t.overBudget ? ' · over budget' : ''}</span>}
       </div>
       <table className="tbl" style={{ width: '100%' }}>
         <thead><tr><th>Person</th><th style={{ width: 160 }}>Increase %</th><th>Status</th></tr></thead>
@@ -116,8 +116,11 @@ function PayrollReview({ cycleId }: { cycleId: string }) {
   const qc = useQueryClient()
   const { data, isLoading } = useQuery({ queryKey: ['comp-review', cycleId], queryFn: async () => (await api.get(`/comp-reviews/${cycleId}/review`)).data.data })
   const refresh = () => { qc.invalidateQueries({ queryKey: ['comp-review', cycleId] }); qc.invalidateQueries({ queryKey: ['comp-cycles'] }) }
-  const decide = useMutation({ mutationFn: (v: { id: string; approve: boolean }) => api.post(`/comp-reviews/recommendations/${v.id}/decide`, { approve: v.approve }), onSuccess: refresh, onError: (e) => toast(errMsg(e), 'error') })
-  const apply = useMutation({ mutationFn: async () => (await api.post(`/comp-reviews/${cycleId}/apply`)).data.data, onSuccess: (d) => { toast(`${d.revisions} salary revisions raised; a second Payroll admin approves them under Salary structures › Revisions`); refresh() }, onError: (e) => toast(errMsg(e), 'error') })
+  const [overFor, setOverFor] = useState<{ id: string; message: string } | null>(null)
+  const [reason, setReason] = useState('')
+  const [left, setLeft] = useState<{ name: string; reason: string }[]>([])
+  const decide = useMutation({ mutationFn: (v: { id: string; approve: boolean; overrideReason?: string }) => api.post(`/comp-reviews/recommendations/${v.id}/decide`, { approve: v.approve, ...(v.overrideReason ? { overrideReason: v.overrideReason } : {}) }), onSuccess: () => { setOverFor(null); setReason(''); refresh() }, onError: (e: any, v) => { if (e?.response?.status === 409 && v.approve && !v.overrideReason) setOverFor({ id: v.id, message: errMsg(e) }); else toast(errMsg(e), 'error') } })
+  const apply = useMutation({ mutationFn: async () => (await api.post(`/comp-reviews/${cycleId}/apply`)).data.data, onSuccess: (d) => { setLeft(d.skipped ?? []); toast(`${d.revisions} salary revisions raised; a second Payroll admin approves them under Salary structures › Revisions`); refresh() }, onError: (e) => toast(errMsg(e), 'error') })
   if (isLoading || !data) return <div className="skeleton" style={{ height: 160, borderRadius: 22 }} />
   return (
     <section data-card className="card" style={{ padding: 20, display: 'grid', gap: 12, overflowX: 'auto' }}>
@@ -135,6 +138,14 @@ function PayrollReview({ cycleId }: { cycleId: string }) {
           ))}</tbody>
         </table>
       )}
+      {left.length > 0 && <div className="well" style={{ padding: 12, fontSize: 13 }}><strong>Left out, so nothing was raised for them:</strong><ul style={{ margin: '6px 0 0 18px' }}>{left.map((x, i) => <li key={i}>{x.name}: {x.reason}</li>)}</ul><span className="dim">Fix the reason, then press Apply again. This review stays open until nobody is left out.</span></div>}
+      <Modal open={!!overFor} onClose={() => setOverFor(null)} title="Over the team's budget">
+        <form onSubmit={(e) => { e.preventDefault(); if (overFor) decide.mutate({ id: overFor.id, approve: true, overrideReason: reason }) }} style={{ display: 'grid', gap: 12 }}>
+          <p style={{ margin: 0, fontSize: 14 }}>{overFor?.message}</p>
+          <label className="field"><span>Why approve it anyway?</span><input className="input" required minLength={5} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button type="button" className="btn btn-ghost" onClick={() => setOverFor(null)}>Cancel</button><button className="btn btn-primary" disabled={decide.isPending}>Approve with this reason</button></div>
+        </form>
+      </Modal>
       {data.cycle.status !== 'applied' && <div style={{ display: 'flex', justifyContent: 'flex-end' }}><button className="btn btn-primary" disabled={apply.isPending || !data.recommendations.some((r: any) => r.status === 'approved')} onClick={() => apply.mutate()}>Apply approved ones</button></div>}
     </section>
   )

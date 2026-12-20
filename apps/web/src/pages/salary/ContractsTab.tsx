@@ -116,6 +116,9 @@ function NewContractModal({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (structures.length === 1) setF((p) => (p.salaryStructureId ? p : { ...p, salaryStructureId: structures[0].id })) }, [structures])
   const employees: any[] = empRes?.data ?? []
   const band = bands.find((b: any) => b.id === f.gradeBandId)
+  // Some structures read fixed parts from each contract (basic, housing, transport…): ask for them
+  const [parts, setParts] = useState<Record<string, string>>({})
+  const needed: string[] = (structures.find((s: any) => s.id === f.salaryStructureId)?.parts ?? []) as string[]
   const ctc = Number(f.ctcAnnual || Number(f.wageMonthly) * 12)
   const flag = band && f.wageMonthly ? outOfBand({ gradeBand: band, ctcAnnual: ctc, currency: f.currency }) : null
 
@@ -129,12 +132,16 @@ function NewContractModal({ onClose }: { onClose: () => void }) {
           ...(f.effectiveUntil && { effectiveUntil: f.effectiveUntil }),
           ...(f.salaryStructureId && { salaryStructureId: f.salaryStructureId }),
           ...(f.gradeBandId && { gradeBandId: f.gradeBandId }),
+          ...(needed.length && { components: Object.fromEntries(needed.map((k) => [k, Number(parts[k] || 0)])) }),
           ...(f.revisionReason.trim() && { revisionReason: f.revisionReason.trim() }),
         },
       })
       // Start it now: new → draft → confirmed → running, so payroll picks it up
       const id = created?.id ?? created?.data?.id
-      if (startNow && id) for (const step of ['draft', 'confirm', 'activate']) await write.mutateAsync({ method: 'post', path: `/leave/contracts/${id}/${step}`, body: {} })
+      if (startNow && id) {
+        for (const step of ['draft', 'confirm']) await write.mutateAsync({ method: 'post', path: `/leave/contracts/${id}/${step}`, body: {} })
+        try { await write.mutateAsync({ method: 'post', path: `/leave/contracts/${id}/activate`, body: {} }) } catch (err) { setError(`The contract is saved and confirmed but not started yet. ${errMsg(err)}`); return }
+      }
       onClose()
     } catch (err) { setError(errMsg(err)) }
   }
@@ -162,6 +169,10 @@ function NewContractModal({ onClose }: { onClose: () => void }) {
             {structures.map((s: any) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
           </select>
         </FormField>
+        {needed.length > 0 && <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 12 }}>
+          <div style={{ gridColumn: '1 / -1', fontSize: 13 }}>This structure pays from fixed parts. Enter this person's monthly amount for each (put 0 if they get none).</div>
+          {needed.map((k) => <FormField key={k} label={k.charAt(0) + k.slice(1).toLowerCase().replace(/_/g, ' ')} required><input type="number" min={0} step="0.01" style={inputStyle} value={parts[k] ?? ''} onChange={(e) => setParts({ ...parts, [k]: e.target.value })} /></FormField>)}
+        </div>}
         <FormField label="Grade band">
           <select style={selectStyle} value={f.gradeBandId} onChange={(e) => set('gradeBandId', e.target.value)}>
             <option value="">None</option>

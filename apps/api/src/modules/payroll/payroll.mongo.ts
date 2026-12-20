@@ -98,10 +98,10 @@ async function roundingFor(tenantId: string): Promise<'none' | 'whole'> {
 }
 
 // The company's payroll choices: how big a pay change is flagged (default 10%) and whether one or two Payroll admins approve (default two; a new company may choose one)
-export async function payrollPrefs(tenantId: string): Promise<{ changeLimitPct: number; approvals: 'one' | 'two'; blockFinalise: boolean }> {
-  const t: any = await Tenant.findById(tenantId).select('payrollChangeLimitPct payrollApprovals payrollBlockFinalise').lean()
+export async function payrollPrefs(tenantId: string): Promise<{ changeLimitPct: number; approvals: 'one' | 'two'; blockFinalise: boolean; signoffPct: number }> {
+  const t: any = await Tenant.findById(tenantId).select('payrollChangeLimitPct payrollApprovals payrollBlockFinalise salarySignoffPct').lean()
   const pct = Number(t?.payrollChangeLimitPct)
-  return { changeLimitPct: pct > 0 && pct <= 100 ? pct : 10, approvals: t?.payrollApprovals === 'one' ? 'one' : 'two', blockFinalise: t?.payrollBlockFinalise === true }
+  return { changeLimitPct: pct > 0 && pct <= 100 ? pct : 10, approvals: t?.payrollApprovals === 'one' ? 'one' : 'two', blockFinalise: t?.payrollBlockFinalise === true, signoffPct: t?.salarySignoffPct == null ? 25 : Number(t.salarySignoffPct) }
 }
 
 const rawFind = (name: string, filter: object) => col(name).find(filter as any).toArray() as Promise<any[]>

@@ -87,7 +87,8 @@ async function call(method, path, token, body) {
     for (const [empId, wage] of [[maryId, 10000], [danielId, 20000]]) {
       const c = await call('POST', '/leave/contracts', owner, { employeeId: empId, ctcAnnual: wage * 12, wageMonthly: wage, currency: 'ZMW', effectiveFrom: '2026-10-01', salaryStructureId: structureId })
       check(c.status === 201, `contract created (${c.status} ${JSON.stringify(c.body).slice(0, 100)})`)
-      for (const step of ['draft', 'confirm', 'activate']) check((await call('POST', `/leave/contracts/${c.data.id}/${step}`, owner, {})).status === 200, `contract ${step}`)
+      // Mary's contract is activated by Daniel (a second Payroll admin); Daniel's own is activated by the owner, since he cannot activate his own pay
+      for (const step of ['draft', 'confirm', 'activate']) check((await call('POST', `/leave/contracts/${c.data.id}/${step}`, step === 'activate' && empId === maryId ? daniel2 : owner, {})).status === 200, `contract ${step}`)
     }
     check((await call('GET', `/leave/contracts/employee/${maryId}`, owner)).data.length === 1, 'Mary has one contract')
     // HR cannot see pay

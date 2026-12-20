@@ -33,9 +33,13 @@ payrollExtrasRouter.get('/settings', asyncHandler(async (req, res) => {
   const p = await payrollPrefs(req.user!.tenantId)
   ok(res, { ...p, canChangeApprovals: has(req, 'system_admin'), payrollAdmins: await mongoose.connection.collection('users').countDocuments({ tenantId: req.user!.tenantId, active: true, 'userRoles.roleName': 'payroll_admin' } as any) })
 }))
-payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ changeLimitPct: z.number().min(1).max(100).optional(), approvals: z.enum(['one', 'two']).optional(), blockFinalise: z.boolean().optional() }).strict() })), asyncHandler(async (req, res) => {
+payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ changeLimitPct: z.number().min(1).max(100).optional(), approvals: z.enum(['one', 'two']).optional(), blockFinalise: z.boolean().optional(), signoffPct: z.number().int().min(0).max(1000).optional() }).strict() })), asyncHandler(async (req, res) => {
   const { tenantId, userId } = req.user!
-  const { changeLimitPct, approvals, blockFinalise } = req.body
+  const { changeLimitPct, approvals, blockFinalise, signoffPct } = req.body
+  if (signoffPct !== undefined) {
+    if (!has(req, 'system_admin')) throw new AppError('Only a System admin can change how big a pay rise may be before it needs their sign-off', 403)
+    await Tenant.updateOne({ _id: tenantId }, { $set: { salarySignoffPct: signoffPct } })
+  }
   if (blockFinalise !== undefined) {
     if (!has(req, 'payroll_admin', 'system_admin')) throw new AppError('Only a Payroll admin or System admin can change this', 403)
     await Tenant.updateOne({ _id: tenantId }, { $set: { payrollBlockFinalise: blockFinalise } })
@@ -50,7 +54,7 @@ payrollExtrasRouter.put('/settings', validate(z.object({ body: z.object({ change
     if (open) throw new AppError('Finish or reopen the payroll runs that are in progress first, then change this', 409)
     await Tenant.updateOne({ _id: tenantId }, { $set: { payrollApprovals: approvals } })
   }
-  await AuditLog.create({ tenantId, userId, action: 'PAYROLL_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, newValue: { changeLimitPct, approvals, blockFinalise } })
+  await AuditLog.create({ tenantId, userId, action: 'PAYROLL_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, newValue: { changeLimitPct, approvals, blockFinalise, signoffPct } })
   ok(res, await payrollPrefs(tenantId))
 }))
 
