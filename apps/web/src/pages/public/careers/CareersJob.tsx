@@ -23,6 +23,13 @@ export default function CareersJob() {
     return () => { live = false }
   }, [slug, openingId])
 
+  // markup that Google for Jobs (and others) read
+  useEffect(() => {
+    const ld = (data as any)?.jsonLd
+    if (!ld) return
+    const el = document.createElement('script'); el.type = 'application/ld+json'; el.text = JSON.stringify(ld); document.head.appendChild(el)
+    return () => { el.remove() }
+  }, [data])
   useDocMeta(data ? `${data.opening.title} · ${data.company.name}` : 'Careers', data ? data.opening.excerpt : undefined)
 
   if (state === 'gone') return <Unavailable slug={slug} title="This position is not open any more" body="It may have been filled or taken down. Have a look at the other openings." />
@@ -33,12 +40,13 @@ export default function CareersJob() {
       {state === 'loading' || !c || !o ? <div className="skeleton" style={{ height: 380, borderRadius: 28, marginTop: 16 }} /> : (
         <>
           <Link to={`/careers/${slug}`} className="link" style={{ display: 'inline-block', margin: '14px 0 6px', fontSize: 13.5 }}>← All openings</Link>
+          <a className="link" style={{ display: 'inline-block', margin: '14px 0 6px 16px', fontSize: 13.5 }} target="_blank" rel="noopener noreferrer" href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(window.location.href)}`}>Share on LinkedIn</a>
           <article style={{ display: 'grid', gap: 14, padding: '8px 0 22px' }}>
             <h1 style={{ fontSize: 'clamp(30px, 5.4vw, 48px)', lineHeight: 1.08, letterSpacing: '-0.02em' }}>{o.title}</h1>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {o.department && <span className="pill mute" style={{ textTransform: 'none' }}>{o.department}</span>}
               {o.location && <span className="pill mute" style={{ textTransform: 'none' }}>{o.location}</span>}
-              <span className="pill honey" style={{ textTransform: 'none' }}>{o.employmentTypeLabel}</span>
+              <span className="pill honey" style={{ textTransform: 'none' }}>{o.employmentTypeLabel}</span>{o.hiringKind && <span className="pill mute" style={{ textTransform: 'none' }}>{o.hiringKind}</span>}
               {o.salary && <span className="pill info" style={{ textTransform: 'none' }}>{salaryText(o.salary)}</span>}
               <span className="muted" style={{ fontSize: 12.5, marginLeft: 4 }}>{postedText(o.postedAt)}</span>
             </div>

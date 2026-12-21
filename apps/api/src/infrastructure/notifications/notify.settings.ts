@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import { WA_TEMPLATES, templateFor } from './whatsapp-templates'
+import { WA_TEMPLATES_V2, templateFor } from './whatsapp-templates'
 import { wants } from './preferences'
 
 // What each company has chosen for email, WhatsApp and phone alerts (MongoDB API only; on the Postgres API there are no company choices and
@@ -17,6 +17,11 @@ export const WA_KINDS: { key: string; label: string; hint: string; utility: bool
   { key: 'marichihr_policy_action', label: 'Policies to read', hint: 'A new policy to read and accept', utility: false },
   { key: 'marichihr_task_assigned', label: 'Tasks and reminders', hint: 'Something to do, profile and document reminders', utility: false },
   { key: 'marichihr_company_news', label: 'Company news', hint: 'Announcements and community posts', utility: false },
+  { key: 'marichihr_recruitment_update', label: 'Hiring news', hint: 'Interviews, applications and openings', utility: false },
+  { key: 'marichihr_document_reminder', label: 'Documents and contracts', hint: 'A document or contract is about to expire', utility: true },
+  { key: 'marichihr_exit_task', label: 'Exit tasks', hint: 'Clearances and settlement steps for someone leaving', utility: false },
+  { key: 'marichihr_expense_update', label: 'Expense claims', hint: 'A claim was approved, refused or paid', utility: true },
+  { key: 'marichihr_helpdesk_update', label: 'HR requests', hint: 'Replies and status changes on a helpdesk request', utility: true },
   { key: 'marichihr_general_update', label: 'Everything else', hint: 'Any other notification', utility: false },
 ]
 
@@ -71,7 +76,7 @@ export function decide(o: { channel: Channel; s: NotifySettings | null; type: st
   if (channel === 'whatsapp') {
     if (s && !s.whatsapp.enabled) return { send: false, reason: 'WhatsApp is switched off for the company' }
     if (!o.consent) return { send: false, reason: 'The person has not agreed to WhatsApp messages' }
-    if (s && !s.whatsapp.kinds[templateFor(type).name]) return { send: false, reason: 'The company does not send this kind of message on WhatsApp' }
+    if (s && !s.whatsapp.kinds[templateFor(type).name.replace(/_v2$/, '')]) return { send: false, reason: 'The company does not send this kind of message on WhatsApp' }
     const off = personOff(); if (off) return off
     if (!o.hasNumber) return { send: false, reason: 'No valid mobile number' }
   } else if (channel === 'sms') {
@@ -175,5 +180,5 @@ if (require.main === module) {
   console.assert(decide({ ...base, channel: 'email', now: night }).send, 'email is not held at night')
   console.assert(repairNumber('0971234567', 'ZM') === '+260971234567' && repairNumber('260971234567', 'ZM') === '+260971234567' && repairNumber('+260971234567', 'ZM') === null && repairNumber('abc', 'ZM') === null && repairNumber('0971234567', null) === null, 'repair')
   console.assert(validNumber('+260 97-123 4567') && !validNumber('0971234567'), 'valid')
-  console.log('notify settings self-check done', WA_TEMPLATES.length === WA_KINDS.length ? '' : 'KINDS MISMATCH')
+  console.log('notify settings self-check done', WA_TEMPLATES_V2.length === WA_KINDS.length ? '' : 'KINDS MISMATCH')
 }

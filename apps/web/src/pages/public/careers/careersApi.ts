@@ -5,7 +5,7 @@ const API = (import.meta.env.MARICHI_API_URL as string | undefined) || 'http://l
 
 export type CareersCompany = { name: string; logoUrl: string | null; headline: string; intro: string; applyNote: string; contactEmail: string | null }
 export type CareersOpening = {
-  id: string; title: string; department: string | null; location: string | null; employmentType: string; employmentTypeLabel: string
+  id: string; title: string; department: string | null; location: string | null; employmentType: string; employmentTypeLabel: string; hiringKind?: string | null
   postedAt: string; excerpt: string; description?: string; salary: { min: number; max: number; currency: string } | null
 }
 

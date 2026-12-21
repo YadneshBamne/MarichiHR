@@ -78,7 +78,9 @@ const interviewView = (i: any, names: Map<string, string>) => ({
   scheduledAt: i.scheduledAt, mode: i.mode, status: i.status, rating: i.rating, recommendation: i.recommendation, feedback: i.feedback, completedAt: i.completedAt,
 })
 
-type OpeningBody = { title: string; description?: string; orgUnitId: string; jobPositionId?: string | null; workLocationId?: string | null; employmentType?: string; openings?: number; salaryMin?: number | null; salaryMax?: number | null; hiringManagerId?: string | null; reason?: 'new_post' | 'replacement'; replacesEmployeeId?: string | null; experienceMinYears?: number | null; experienceMaxYears?: number | null }
+// Why a post is open. A replacement or a temporary cover names the person it stands in for.
+export const NAMES_SOMEONE: string[] = ['replacement', 'temporary_cover']
+type OpeningBody = { title: string; description?: string; orgUnitId: string; jobPositionId?: string | null; workLocationId?: string | null; employmentType?: string; openings?: number; salaryMin?: number | null; salaryMax?: number | null; hiringManagerId?: string | null; reason?: 'new_post' | 'replacement' | 'temporary_cover' | 'internal_transfer' | 'seasonal' | 'project_contract'; replacesEmployeeId?: string | null; experienceMinYears?: number | null; experienceMaxYears?: number | null }
 
 async function checkOpeningRefs(user: AccessUser, b: Partial<OpeningBody>) {
   const t = user.tenantId
@@ -93,7 +95,7 @@ async function checkOpeningRefs(user: AccessUser, b: Partial<OpeningBody>) {
   if (b.salaryMin != null && b.salaryMax != null && b.salaryMin > b.salaryMax) throw new AppError('The salary range is upside down', 400)
   if (b.experienceMinYears != null && b.experienceMaxYears != null && b.experienceMinYears > b.experienceMaxYears) throw new AppError('The experience range is upside down', 400)
   // A replacement names the person who left or is leaving (they may already be inactive)
-  if (b.reason === 'replacement' && !b.replacesEmployeeId) throw new AppError('Say who this person replaces', 400)
+  if (b.reason && NAMES_SOMEONE.includes(b.reason) && !b.replacesEmployeeId) throw new AppError(b.reason === 'temporary_cover' ? 'Say who is being covered' : 'Say who this person replaces', 400)
   if (b.replacesEmployeeId && !(await prisma.employee.findFirst({ where: { id: b.replacesEmployeeId, tenantId: t } }))) throw new AppError('The person being replaced was not found', 404)
 }
 
@@ -159,7 +161,7 @@ export const recruitmentService = {
         tenantId: user.tenantId, title: b.title, description: b.description ?? '', orgUnitId: b.orgUnitId, jobPositionId: b.jobPositionId ?? null,
         workLocationId: b.workLocationId ?? null, employmentType: b.employmentType ?? 'full_time', openings: b.openings ?? 1,
         salaryMin: b.salaryMin ?? null, salaryMax: b.salaryMax ?? null, currency: tenant?.baseCurrency ?? 'USD', hiringManagerId,
-        reason: b.reason ?? 'new_post', replacesEmployeeId: b.reason === 'replacement' ? b.replacesEmployeeId ?? null : null,
+        reason: b.reason ?? 'new_post', replacesEmployeeId: b.reason && NAMES_SOMEONE.includes(b.reason) ? b.replacesEmployeeId ?? null : null,
         experienceMinYears: b.experienceMinYears ?? null, experienceMaxYears: b.experienceMaxYears ?? null,
         status: hr ? 'open' : 'pending_approval', requestedByUserId: user.userId, ...(hr ? { approvedByUserId: user.userId, approvedAt: new Date() } : {}),
       },
@@ -179,7 +181,7 @@ export const recruitmentService = {
     if (o.status === 'closed' && b.status !== 'open' && Object.keys(b).length) throw new AppError('Reopen the opening before editing it', 400)
     await checkOpeningRefs(user, { salaryMin: num(o.salaryMin), salaryMax: num(o.salaryMax), experienceMinYears: o.experienceMinYears, experienceMaxYears: o.experienceMaxYears, reason: o.reason as any, replacesEmployeeId: o.replacesEmployeeId, ...b })
     const { status, closedReason, ...fields } = b
-    if (fields.reason === 'new_post') fields.replacesEmployeeId = null
+    if (fields.reason && !NAMES_SOMEONE.includes(fields.reason)) fields.replacesEmployeeId = null
     const updated = await prisma.jobOpening.update({
       where: { id },
       data: { ...fields, ...(status ? { status, closedAt: status === 'closed' ? new Date() : null, closedReason: status === 'closed' ? closedReason ?? 'Closed' : null } : {}) },

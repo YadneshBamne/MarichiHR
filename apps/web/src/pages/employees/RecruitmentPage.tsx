@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import CareersAdmin from './CareersAdmin'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import api from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
@@ -25,7 +25,9 @@ const PIPELINE = ['applied', 'screening', 'interview', 'offer', 'hired'] as cons
 const label = (s: string) => s.replace(/_/g, ' ')
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 const exp = (o: Opening) => o.experienceMinYears != null || o.experienceMaxYears != null ? `${o.experienceMinYears ?? 0}${o.experienceMaxYears != null ? `–${o.experienceMaxYears}` : '+'} yrs experience` : null
-const why = (o: Opening) => (o.reason === 'replacement' ? `replaces ${o.replacesEmployee ?? 'someone'}` : 'new post')
+const REASONS: Record<string, string> = { new_post: 'New post', replacement: 'Replacement', temporary_cover: 'Temporary cover', internal_transfer: 'Internal transfer', seasonal: 'Seasonal', project_contract: 'Project or contract' }
+const NAMES_SOMEONE = ['replacement', 'temporary_cover']
+const why = (o: Opening) => (o.reason === 'replacement' ? `replaces ${o.replacesEmployee ?? 'someone'}` : o.reason === 'temporary_cover' ? `covers for ${o.replacesEmployee ?? 'someone'}` : (REASONS[o.reason] ?? 'new post').toLowerCase())
 const range = (o: Opening) => o.salaryMin || o.salaryMax ? `${[o.salaryMin, o.salaryMax].filter((x) => x != null).map((x) => x!.toLocaleString()).join(' – ')} ${o.currency}/yr` : null
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -35,7 +37,10 @@ export default function RecruitmentPage() {
   const isHR = hasRole('hr_admin')
   const canOpen = isHR || hasRole('manager')
   const [tab, setTab] = useState<'openings' | 'search' | 'interviews' | 'referrals' | 'templates' | 'careers'>('openings')
-  const [creating, setCreating] = useState(false)
+  const [sp, setSp] = useSearchParams()
+  // an exit can start a replacement opening: /recruitment?new=replacement&replaces=<employee id>
+  const prefill = sp.get('new') ? { reason: sp.get('new')!, replacesEmployeeId: sp.get('replaces') ?? '' } : null
+  const [creating, setCreating] = useState(!!prefill)
   const [referring, setReferring] = useState<Opening | null>(null)
   const { data = [], isLoading } = useQuery({ queryKey: ['openings'], queryFn: async () => (await api.get('/recruitment/openings')).data.data as Opening[] })
   const root = useReveal<HTMLDivElement>(`${tab}${isLoading}`)
@@ -85,23 +90,23 @@ export default function RecruitmentPage() {
           )}
         </>
       )}
-      {creating && <OpeningModal onClose={() => setCreating(false)} />}
+      {creating && <OpeningModal prefill={prefill ?? undefined} onClose={() => { setCreating(false); if (prefill) setSp({}, { replace: true }) }} />}
       {referring && <CandidateModal opening={referring} referral onClose={() => setReferring(null)} />}
     </div>
   )
 }
 
-function OpeningModal({ onClose, edit }: { onClose: () => void; edit?: Opening }) {
+function OpeningModal({ onClose, edit, prefill }: { onClose: () => void; edit?: Opening; prefill?: { reason: string; replacesEmployeeId: string } }) {
   const { hasRole } = useAuth()
   const isHR = hasRole('hr_admin')
   const qc = useQueryClient()
   const toast = useToast()
-  const [f, setF] = useState({ title: edit?.title ?? '', description: edit?.description ?? '', orgUnitId: edit?.orgUnitId ?? '', employmentType: edit?.employmentType ?? 'full_time', openings: String(edit?.openings ?? 1), salaryMin: edit?.salaryMin?.toString() ?? '', salaryMax: edit?.salaryMax?.toString() ?? '', hiringManagerId: edit?.hiringManagerId ?? '', reason: edit?.reason ?? 'new_post', replacesEmployeeId: edit?.replacesEmployeeId ?? '', experienceMinYears: edit?.experienceMinYears?.toString() ?? '', experienceMaxYears: edit?.experienceMaxYears?.toString() ?? '' })
+  const [f, setF] = useState({ title: edit?.title ?? '', description: edit?.description ?? '', orgUnitId: edit?.orgUnitId ?? '', employmentType: edit?.employmentType ?? 'full_time', openings: String(edit?.openings ?? 1), salaryMin: edit?.salaryMin?.toString() ?? '', salaryMax: edit?.salaryMax?.toString() ?? '', hiringManagerId: edit?.hiringManagerId ?? '', reason: edit?.reason ?? prefill?.reason ?? 'new_post', replacesEmployeeId: edit?.replacesEmployeeId ?? prefill?.replacesEmployeeId ?? '', experienceMinYears: edit?.experienceMinYears?.toString() ?? '', experienceMaxYears: edit?.experienceMaxYears?.toString() ?? '' })
   const { data: units = [] } = useQuery({ queryKey: ['unit-tree'], queryFn: async () => flattenUnits((await api.get('/employees/org-units/tree')).data.data) })
   const { data: people = [] } = useQuery({ queryKey: ['recruit-people'], queryFn: async () => (await api.get('/employees', { params: { limit: 500 } })).data.data as any[] })
   const save = useMutation({
     mutationFn: () => {
-      const body: any = { title: f.title, description: f.description, orgUnitId: f.orgUnitId, employmentType: f.employmentType, openings: Number(f.openings), salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null, reason: f.reason, replacesEmployeeId: f.reason === 'replacement' ? f.replacesEmployeeId || null : null, experienceMinYears: f.experienceMinYears ? Number(f.experienceMinYears) : null, experienceMaxYears: f.experienceMaxYears ? Number(f.experienceMaxYears) : null }
+      const body: any = { title: f.title, description: f.description, orgUnitId: f.orgUnitId, employmentType: f.employmentType, openings: Number(f.openings), salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null, reason: f.reason, replacesEmployeeId: NAMES_SOMEONE.includes(f.reason) ? f.replacesEmployeeId || null : null, experienceMinYears: f.experienceMinYears ? Number(f.experienceMinYears) : null, experienceMaxYears: f.experienceMaxYears ? Number(f.experienceMaxYears) : null }
       if (isHR) body.hiringManagerId = f.hiringManagerId || null
       return edit ? api.patch(`/recruitment/openings/${edit.id}`, body) : api.post('/recruitment/openings', body)
     },
@@ -121,8 +126,8 @@ function OpeningModal({ onClose, edit }: { onClose: () => void; edit?: Opening }
           <label className="field"><span>Salary to (yearly)</span><input className="input" type="number" min={0} value={f.salaryMax} onChange={set('salaryMax')} /></label>
           <label className="field"><span>Experience from (years)</span><input className="input" type="number" min={0} max={50} step={0.5} value={f.experienceMinYears} onChange={set('experienceMinYears')} /></label>
           <label className="field"><span>Experience to (years)</span><input className="input" type="number" min={0} max={50} step={0.5} value={f.experienceMaxYears} onChange={set('experienceMaxYears')} /></label>
-          <label className="field"><span>Why is this hire needed?</span><select className="input" value={f.reason} onChange={set('reason')}><option value="new_post">New post</option><option value="replacement">Replacement</option></select></label>
-          {f.reason === 'replacement' && <label className="field"><span>Replaces</span><select className="input" required value={f.replacesEmployeeId} onChange={set('replacesEmployeeId')}><option value="">Choose who left or is leaving…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.firstName} {p.lastName}{p.employeeCode ? ` (${p.employeeCode})` : ''}</option>)}</select></label>}
+          <label className="field"><span>Why is this hire needed?</span><select className="input" value={f.reason} onChange={set('reason')}>{Object.entries(REASONS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          {NAMES_SOMEONE.includes(f.reason) && <label className="field"><span>{f.reason === 'temporary_cover' ? 'Covers for' : 'Replaces'}</span><select className="input" required value={f.replacesEmployeeId} onChange={set('replacesEmployeeId')}><option value="">{f.reason === 'temporary_cover' ? 'Choose who is away…' : 'Choose who left or is leaving…'}</option>{people.map((p) => <option key={p.id} value={p.id}>{p.firstName} {p.lastName}{p.employeeCode ? ` (${p.employeeCode})` : ''}</option>)}</select></label>}
         </div>
         {isHR && <label className="field"><span>Hiring manager</span><select className="input" value={f.hiringManagerId} onChange={set('hiringManagerId')}><option value="">None</option>{people.map((p) => <option key={p.id} value={p.id}>{p.firstName} {p.lastName}</option>)}</select></label>}
         <label className="field"><span>About the role</span><textarea className="input" rows={5} maxLength={5000} value={f.description} onChange={set('description')} /></label>

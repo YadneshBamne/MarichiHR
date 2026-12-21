@@ -20,7 +20,7 @@ const openingFields = {
   salaryMin: money.nullable(),
   salaryMax: money.nullable(),
   hiringManagerId: uuidOrNull,
-  reason: z.enum(['new_post', 'replacement']), // replacement: name who is being replaced
+  reason: z.enum(['new_post', 'replacement', 'temporary_cover', 'internal_transfer', 'seasonal', 'project_contract']), // replacement and temporary cover name the person
   replacesEmployeeId: uuidOrNull,
   experienceMinYears: z.number().min(0).max(50).nullable(),
   experienceMaxYears: z.number().min(0).max(50).nullable(),

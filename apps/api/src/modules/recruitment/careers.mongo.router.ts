@@ -88,6 +88,9 @@ async function companyFor(slug: string) {
 
 const TYPE_LABEL: Record<string, string> = { full_time: 'Full time', part_time: 'Part time', contract: 'Contract', intern: 'Internship', temporary: 'Temporary', casual: 'Casual' }
 const typeLabel = (t: string) => TYPE_LABEL[t] ?? t.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+// Only the kinds of post that candidates should know about are shown (never who is being replaced)
+const PUBLIC_KIND: Record<string, string> = { temporary_cover: 'Temporary cover', seasonal: 'Seasonal', project_contract: 'Project contract' }
+const LD_TYPE: Record<string, string> = { full_time: 'FULL_TIME', part_time: 'PART_TIME', contract: 'CONTRACTOR', intern: 'INTERN', temporary: 'TEMPORARY', casual: 'PART_TIME' }
 const excerpt = (text: string) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > 180 ? `${flat.slice(0, 177).trimEnd()}…` : flat }
 
 // Published AND open openings of a company, in the public shape (no tenant id, no internal fields)
@@ -106,6 +109,7 @@ async function published(c: Awaited<ReturnType<typeof companyFor>>, only?: strin
   return rows.map((o) => ({
     id: String(o._id), title: o.title as string, department: unit.get(o.orgUnitId) ?? null, location: place.get(o.workLocationId) ?? null,
     employmentType: o.employmentType as string, employmentTypeLabel: typeLabel(o.employmentType), postedAt: o.approvedAt ?? o.createdAt,
+    hiringKind: PUBLIC_KIND[o.reason as string] ?? null,
     excerpt: excerpt(text.get(String(o._id)) ?? ''), description: text.get(String(o._id)) ?? '',
     salary: c.settings.showSalary && o.salaryMin != null && o.salaryMax != null ? { min: Number(o.salaryMin), max: Number(o.salaryMax), currency: o.currency as string } : null,
   }))
@@ -123,7 +127,26 @@ careersPublicRouter.get('/:slug/openings/:id', isPublicCache, asyncHandler(async
   const c = await companyFor(String(req.params.slug))
   const [o] = await published(c, id)
   if (!o) throw notFound()
-  res.json({ success: true, data: { company: head(c), opening: o } })
+  // Google for Jobs reads this markup; LinkedIn and others show it too when a page is shared
+  const base = (process.env.APP_URL || process.env.CLIENT_URL || '').replace(/\/$/, '')
+  const jsonLd = {
+    '@context': 'https://schema.org/', '@type': 'JobPosting', title: o.title, description: o.description.replace(/\n/g, '<br>'), datePosted: new Date(o.postedAt).toISOString().slice(0, 10),
+    employmentType: LD_TYPE[o.employmentType] ?? 'OTHER', hiringOrganization: { '@type': 'Organization', name: c.name, ...(c.logoUrl && !c.logoUrl.startsWith('data:') && { logo: c.logoUrl }) },
+    ...(o.location && { jobLocation: { '@type': 'Place', address: { '@type': 'PostalAddress', addressLocality: o.location } } }),
+    ...(o.salary && { baseSalary: { '@type': 'MonetaryAmount', currency: o.salary.currency, value: { '@type': 'QuantitativeValue', minValue: o.salary.min, maxValue: o.salary.max, unitText: 'YEAR' } } }),
+    url: `${base}/careers/${String(req.params.slug)}/${o.id}`,
+  }
+  res.json({ success: true, data: { company: head(c), opening: o, jsonLd } })
+}))
+
+// A plain job feed (XML) of the published openings, in the widely used job-board layout. Partners that read feeds (job boards, LinkedIn once approved) fetch it.
+const xml = (v: unknown) => String(v ?? '').replace(/[<>&"']/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[ch]!)
+careersPublicRouter.get('/:slug/feed.xml', isPublicCache, asyncHandler(async (req, res) => {
+  const c = await companyFor(String(req.params.slug))
+  const base = (process.env.APP_URL || process.env.CLIENT_URL || '').replace(/\/$/, '')
+  const jobs = await published(c)
+  const body = `<?xml version="1.0" encoding="UTF-8"?>\n<source><publisher>${xml(c.name)}</publisher><publisherurl>${xml(`${base}/careers/${String(req.params.slug)}`)}</publisherurl><lastBuildDate>${new Date().toUTCString()}</lastBuildDate>\n${jobs.map((o) => `<job><title><![CDATA[${o.title.replace(/]]>/g, '')}]]></title><date>${new Date(o.postedAt).toUTCString()}</date><referencenumber>${xml(o.id)}</referencenumber><url>${xml(`${base}/careers/${String(req.params.slug)}/${o.id}`)}</url><company><![CDATA[${c.name.replace(/]]>/g, '')}]]></company><city>${xml(o.location ?? '')}</city><jobtype>${xml(o.employmentTypeLabel)}</jobtype><category>${xml(o.department ?? '')}</category><description><![CDATA[${o.description.replace(/]]>/g, '')}]]></description></job>`).join('\n')}\n</source>`
+  res.type('application/xml').send(body)
 }))
 
 // A failed or unknown page must never be cached

@@ -96,6 +96,15 @@ export const systemRouter = Router()
 systemRouter.use(authenticate, requirePermission('system:configure'))
 
 systemRouter.get('/jobs', asyncHandler(async (_req, res) => {
+  if (process.env.DB_PROVIDER === 'mongo') {
+    // MongoDB API: the timetable is in the database; show when each job last ran and when it runs next
+    const { default: mongoose } = await import('mongoose')
+    const { nextSlot } = await import('../../infrastructure/jobs/mongo-scheduler')
+    const { activeJobNames } = await import('../../infrastructure/jobs/jobs')
+    const on = new Set(activeJobNames())
+    const rows: any[] = await mongoose.connection.collection('job_runs').find({}).toArray()
+    return res.json({ success: true, data: Object.entries(JOBS).map(([name, def]) => { const r = rows.find((x) => String(x._id) === name); return { name, description: def.description, pattern: def.pattern, scheduled: on.has(name), nextRunAt: on.has(name) ? nextSlot(def.pattern).toISOString() : null, lastRunAt: r?.lastRunAt ?? null, lastError: r?.lastError ?? null } }) })
+  }
   const schedulers = await getCronQueue().getJobSchedulers()
   res.json({
     success: true,

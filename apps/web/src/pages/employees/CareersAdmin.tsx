@@ -10,6 +10,7 @@ type Data = { slug: string | null; enabled: boolean; headline: string; intro: st
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 const STATUS: Record<string, string> = { open: 'Open', on_hold: 'On hold', pending_approval: 'Waiting for approval' }
 
+const apiBase = () => ((import.meta as any).env?.MARICHI_API_URL || (import.meta as any).env?.VITE_API_URL || '/api/v1').replace(/\/$/, '')
 export default function CareersAdmin() {
   const toast = useToast()
   const qc = useQueryClient()
@@ -45,6 +46,7 @@ export default function CareersAdmin() {
             <>
               <input className="input" readOnly value={link} aria-label="Careers page link" onFocus={(e) => e.currentTarget.select()} style={{ flex: '1 1 260px', minWidth: 0 }} />
               <button className="btn btn-ghost btn-sm" onClick={() => navigator.clipboard?.writeText(link).then(() => toast('Link copied'), () => toast('Select the link and copy it', 'error'))}>Copy link</button>
+              <button className="btn btn-ghost btn-sm" title="For job boards and partners that read a job feed" onClick={() => navigator.clipboard?.writeText(`${apiBase()}/public/careers/${q.data.slug}/feed.xml`).then(() => toast('Job feed address copied'), () => toast('Could not copy', 'error'))}>Copy job feed address</button>
               <a className="btn btn-ghost btn-sm" href={link} target="_blank" rel="noopener noreferrer">{q.data.enabled ? 'Open' : 'Preview (shows "not available" until it is on)'}</a>
             </>
           )}
@@ -67,6 +69,7 @@ export default function CareersAdmin() {
             <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" checked={o.published} disabled={openingSave.isPending} onChange={(e) => { if (e.target.checked && !o.publicDescription) { setEdit(o); setText(''); return } openingSave.mutate({ id: o.id, published: e.target.checked }) }} /> Show on careers page
             </label>
+            {o.published && o.status === 'open' && q.data.enabled && q.data.slug && <a className="btn btn-ghost btn-sm" target="_blank" rel="noopener noreferrer" href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(`${window.location.origin}/careers/${q.data.slug}/${o.id}`)}`}>Share on LinkedIn</a>}
             <button className="btn btn-ghost btn-sm" onClick={() => { setEdit(o); setText(o.publicDescription) }}>{o.publicDescription ? 'Edit description' : 'Write description'}</button>
           </div>
         ))}

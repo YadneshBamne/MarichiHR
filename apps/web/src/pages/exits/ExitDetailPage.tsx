@@ -67,6 +67,7 @@ export default function ExitDetailPage() {
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {x.lines && canFinance && <button className="btn btn-ghost btn-sm" onClick={pdf}><Icon name="download" size={14} /> Settlement PDF</button>}
+          {isHR && x.employee?.id && <button className="btn btn-ghost btn-sm" title="Start a hiring request that names this person as the one being replaced" onClick={() => navigate(`/recruitment?new=replacement&replaces=${x.employee.id}`)}>Open a replacement role</button>}
           {isHR && lastDayPassed && <button className="btn btn-ghost btn-sm" title="The last-day job ended their sign-in; this gives it back" disabled={action.isPending} onClick={() => run('restore-login')}>Restore sign-in</button>}
           {isHR && ['initiated', 'computed'].includes(x.status) && <button className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }} onClick={() => { setReason(''); setReasonFor('cancel') }}>Cancel exit</button>}
           {canFinance && x.status === 'computed' && (

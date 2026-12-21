@@ -217,7 +217,11 @@ export function getCronQueue() {
 const only = () => (process.env.JOBS_ONLY ? new Set(process.env.JOBS_ONLY.split(',').map((x) => x.trim()).filter(Boolean)) : null)
 const active = () => Object.entries(JOBS).filter(([name]) => !only() || only()!.has(name))
 
+export const activeJobNames = () => active().map(([n]) => n)
+
 export async function startJobs() {
+  // MongoDB API: the timetable lives in the database (no Redis), see mongo-scheduler.ts
+  if (process.env.DB_PROVIDER === 'mongo') return require('./mongo-scheduler').startMongoScheduler(JOBS, activeJobNames())
   if (process.env.DB_PROVIDER !== 'mongo') workers.push(new Worker('domain-events', async (job) => dispatchEvent(job.data.eventId), { connection: redis, prefix: QUEUE_PREFIX, concurrency: 5, ...IDLE_CHEAP }))
   workers.push(
     new Worker(

@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer'
 import { prisma } from '../database/prisma'
 import { getSettings, decide, reserveWhatsApp, warnedAt80, adminUserIds, validNumber } from './notify.settings'
 import { pushEnabled, pushTo } from './push'
-import { templateFor, waVar, detailFor } from './whatsapp-templates'
+import { templateFor, waVar, detailFor, waParams, appLink } from './whatsapp-templates'
 
 // In-app notification rows plus outbound delivery over pluggable transports.
 // Channels: NOTIFY_CHANNELS (default "email"). Email transport: EMAIL_TRANSPORT = log (default) | smtp | mandrill (HTTPS, for hosts that block SMTP) | resend.
@@ -135,7 +135,7 @@ export async function sendViaMarichiTalks(msg: OutboundMessage, fetchFn: typeof 
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       apiKey: key, campaignId: t.name, campaignName: t.name, destination: msg.to.phone.replace(/[^\d]/g, ''), userName: firstName,
-      templateParams: [firstName, waVar(detailFor(msg.type ?? '', msg.subject))], source: 'marichihr',
+      templateParams: waParams(t, firstName, waVar(detailFor(msg.type ?? '', msg.subject)), appLink(msg.link)), source: 'marichihr',
       media: {}, buttons: [], carouselCards: [], location: {}, attributes: {}, paramsFallbackValue: {},
     }),
   })
@@ -178,8 +178,9 @@ export const whatsappTransport: Transport = {
         template: {
           name: t.name, language: { code: process.env.WHATSAPP_TEMPLATE_LANG || 'en' },
           components: [
-            { type: 'body', parameters: [{ type: 'text', text: firstName }, { type: 'text', text: waVar(detailFor(msg.type ?? '', msg.subject)) }] },
-            { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: (msg.link ?? '/dashboard').replace(/^\//, '') || 'dashboard' }] },
+            { type: 'body', parameters: waParams(t, firstName, waVar(detailFor(msg.type ?? '', msg.subject)), appLink(msg.link)).map((text) => ({ type: 'text', text })) },
+            // version 2 templates carry a fixed button address, so they send no button value
+            ...('button' in t ? [] : [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: (msg.link ?? '/dashboard').replace(/^\//, '') || 'dashboard' }] }]),
           ],
         },
       }),
