@@ -2,6 +2,8 @@
 // own company only, HR tools only for HR), and the model loop against a scripted fake model (no API key and no cost).
 // Needs the API (built: npm run build) running in MongoDB mode, and dist/ built.
 //   API=http://localhost:4204 DOTENV_CONFIG_PATH=.env node -r dotenv/config tests/http/assistant.test.js
+// the in-process part checks the Claude defaults, whatever model service this machine's .env points at
+delete process.env.ASSISTANT_PROVIDER; delete process.env.ASSISTANT_MODEL
 const mongoose = require('mongoose')
 const API = (process.env.API || 'http://localhost:4200') + '/api/v1'
 let passed = 0, failed = 0

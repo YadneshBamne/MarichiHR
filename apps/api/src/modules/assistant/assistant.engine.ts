@@ -1,16 +1,20 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { Ctx, Proposal, toolsFor, runTool } from './assistant.tools'
+import { openAIClient } from './assistant.openai'
 
 // The assistant loop on the Messages API: the model asks for tools, we run them as the signed-in person, and we stop with its answer.
 // Tool results are data from the database (a helpdesk ticket can contain anything), never instructions: the system prompt says so.
-export const MODEL = process.env.ASSISTANT_MODEL || 'claude-opus-5-5'
+// Which model answers: Claude by default (needs ANTHROPIC_API_KEY), or any OpenAI-compatible service with ASSISTANT_PROVIDER=openai, ASSISTANT_API_KEY,
+// ASSISTANT_BASE_URL (default Groq) and ASSISTANT_MODEL (default GPT-OSS 120B, an open-weight model). Free tiers may keep what is sent: see ASSISTANT_ONLY_COMPANIES in the router.
+const viaOpenAI = () => process.env.ASSISTANT_PROVIDER === 'openai'
+export const modelName = () => process.env.ASSISTANT_MODEL || (viaOpenAI() ? 'openai/gpt-oss-120b' : 'claude-opus-5-5')
 const MAX_ROUNDS = 6
 
 export type ChatClient = { messages: { create: (p: any) => Promise<Anthropic.Message> } }
 let client: ChatClient | null = null
 export const setChatClient = (c: ChatClient | null) => { client = c }
-export const assistantConfigured = () => !!client || !!process.env.ANTHROPIC_API_KEY
-const getClient = (): ChatClient => (client ??= new Anthropic() as unknown as ChatClient)
+export const assistantConfigured = () => !!client || (viaOpenAI() ? !!process.env.ASSISTANT_API_KEY : !!process.env.ANTHROPIC_API_KEY)
+const getClient = (): ChatClient => (client ??= (viaOpenAI() ? openAIClient({ baseUrl: process.env.ASSISTANT_BASE_URL || 'https://api.groq.com/openai/v1', apiKey: process.env.ASSISTANT_API_KEY! }) : new Anthropic()) as unknown as ChatClient)
 
 export function systemPrompt(o: { company: string; name: string; roles: string[]; today: string }) {
   return `You are the MarichiHR assistant for ${o.company}, helping ${o.name} (roles: ${o.roles.join(', ') || 'employee'}). Today is ${o.today}.
@@ -31,7 +35,7 @@ export async function runAssistant(ctx: Ctx, who: { company: string; name: strin
   const out = { proposals: [] as Proposal[] }
   const used: string[] = []
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const res = await getClient().messages.create({ model: MODEL, max_tokens: 4096, system, tools, messages, output_config: { effort: 'medium' } })
+    const res = await getClient().messages.create({ model: modelName(), max_tokens: 4096, system, tools, messages, ...(viaOpenAI() ? {} : { output_config: { effort: 'medium' } }) })
     if (res.stop_reason === 'refusal') return { reply: "I can't help with that request. If you need something from HR, raise a helpdesk ticket.", proposals: out.proposals, toolsUsed: used }
     if (res.stop_reason === 'tool_use') {
       messages.push({ role: 'assistant', content: res.content }) // unchanged: thinking blocks must go back as they came

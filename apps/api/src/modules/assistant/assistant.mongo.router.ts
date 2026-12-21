@@ -10,7 +10,7 @@ import { Tenant, Employee, AuditLog } from '../../infrastructure/mongo/mongo'
 import { entitlements } from '../company/plans.catalog'
 import { assistantConfigured, runAssistant } from './assistant.engine'
 
-// The MarichiHR assistant (MongoDB mode). Needs the "assistant" feature on the company's plan and ANTHROPIC_API_KEY on the server.
+// The MarichiHR assistant (MongoDB mode). Needs the "assistant" feature on the company's plan and a model key on the server (ANTHROPIC_API_KEY, or ASSISTANT_PROVIDER=openai with ASSISTANT_API_KEY).
 // The browser sends the conversation so far; nothing is stored. Only the tool names used are written to the audit log, never the text.
 export const assistantRouter = Router()
 assistantRouter.use(authenticate, requireFeature('assistant'))
@@ -26,7 +26,10 @@ assistantRouter.post('/chat', validate(z.object({ body: Chat })), asyncHandler(a
   if (!assistantConfigured()) throw new AppError('The assistant is not set up on this server yet.', 503, 'ASSISTANT_NOT_CONFIGURED')
   const used = await soft(async () => { const k = `assistant:${userId}:${Math.floor(Date.now() / 3_600_000)}`; const n = await redis.incr(k); if (n === 1) await redis.expire(k, 3700); return n }, 0)
   if (used > PER_HOUR) throw new AppError(`You've reached ${PER_HOUR} assistant messages this hour. Try again later.`, 429)
-  const [t, e]: any[] = await Promise.all([Tenant.findById(tenantId).select('name plan addons modules').lean(), employeeId ? Employee.findOne({ _id: employeeId, tenantId }).select('firstName lastName').lean() : null])
+  const [t, e]: any[] = await Promise.all([Tenant.findById(tenantId).select('name slug plan addons modules').lean(), employeeId ? Employee.findOne({ _id: employeeId, tenantId }).select('firstName lastName').lean() : null])
+  // while a free model service is used, only the companies named here may use the assistant (free tiers can keep what is sent to them)
+  const only = (process.env.ASSISTANT_ONLY_COMPANIES ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+  if (only.length && !only.includes(t?.slug)) throw new AppError('The assistant is not switched on for your company yet.', 403, 'ASSISTANT_NOT_ENABLED')
   const ent = entitlements(t?.plan, t?.addons)
   const features = [...new Set([...(await tenantModules(tenantId)), ...ent.features])]
   const r = await runAssistant({ tenantId, userId, employeeId, roleIds, features }, { company: t?.name ?? 'your company', name: e ? `${e.firstName} ${e.lastName}` : 'the user' }, messages)
