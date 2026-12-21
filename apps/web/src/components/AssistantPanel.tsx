@@ -5,6 +5,7 @@ import { useCompany } from '../lib/hooks/useCompany'
 import { useToast } from './ui/Toast'
 import Icon from './ui/Icon'
 import { Mark } from './brand/Logo'
+import { Md } from './ui/Markdown'
 
 type Proposal = { type: 'helpdesk_ticket'; categoryId: string; categoryName: string; subject: string; description: string; priority: string; sent?: string }
 type Msg = { role: 'user' | 'assistant'; content: string; proposals?: Proposal[] }
@@ -52,10 +53,10 @@ export default function AssistantPanel() {
         <div role="dialog" aria-label="Assistant" style={{ position: 'fixed', right: 20, bottom: 88, zIndex: 40, width: 'min(400px, calc(100vw - 32px))', height: 'min(560px, calc(100vh - 120px))', display: 'flex', flexDirection: 'column', background: '#fff', border: '1.5px solid var(--line-2)', borderRadius: 28, overflow: 'hidden' }}>
           <div style={{ padding: '16px 20px', borderBottom: '1.5px solid var(--line-2)', fontWeight: 700 }}>Assistant <span style={{ fontWeight: 400, opacity: 0.6, fontSize: 13 }}>· {company.name}</span></div>
           <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'grid', gap: 10, alignContent: 'start' }}>
-            {msgs.length === 0 && <p style={{ margin: 0, opacity: 0.7 }}>Ask about your payslips, your tickets, your timesheet or your team. For HR questions I can prepare a ticket for you to send.</p>}
+            {msgs.length === 0 && <p style={{ margin: 0, opacity: 0.7 }}>Ask me how to do anything in MarichiHR (run payroll, apply for leave, claim an expense), or about your payslips, tickets, timesheet or team. For HR questions I can prepare a ticket for you to send.</p>}
             {msgs.map((m, i) => (
               <div key={i} style={{ justifySelf: m.role === 'user' ? 'end' : 'start', maxWidth: '88%' }}>
-                <div style={{ padding: '10px 14px', borderRadius: 20, background: m.role === 'user' ? 'var(--ink)' : '#f4f1e8', color: m.role === 'user' ? '#fff' : 'var(--ink)', whiteSpace: 'pre-wrap' }}>{m.content}</div>
+                <div style={{ padding: '10px 14px', borderRadius: 20, background: m.role === 'user' ? 'var(--ink)' : '#f4f1e8', color: m.role === 'user' ? '#fff' : 'var(--ink)', ...(m.role === 'user' ? { whiteSpace: 'pre-wrap' } : {}) }}>{m.role === 'user' ? m.content : <Md text={m.content} size={14} />}</div>
                 {m.proposals?.map((p, j) => (
                   <div key={j} style={{ marginTop: 8, padding: 14, borderRadius: 20, border: '1.5px solid var(--line-2)', display: 'grid', gap: 6 }}>
                     <strong>Ticket to HR · {p.categoryName}</strong>

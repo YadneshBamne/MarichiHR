@@ -1,3 +1,4 @@
+import { searchGuides, guideFor } from './assistant.guide'
 import type Anthropic from '@anthropic-ai/sdk'
 import { Employee, Payslip, PayrollCycle, HelpdeskTicket, HelpdeskCategory, TsWeek, TsProject, ConfirmationCase, OrgUnit } from '../../infrastructure/mongo/mongo'
 
@@ -16,6 +17,11 @@ const nm = (e: any) => (e ? `${e.firstName} ${e.lastName}` : null)
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object' as const, properties, required, additionalProperties: false })
 
 const TOOLS: Tool[] = [
+  {
+    when: () => true,
+    def: { name: 'app_guide', description: 'How to do something in MarichiHR: where to click, the steps, and who can do it. Use it for EVERY how-do-I, where-is, who-can or what-is-this question about the app, before answering. Pass the person\'s question in plain words.', input_schema: obj({ question: { type: 'string', description: 'The how-to question, for example "run payroll" or "apply for leave".' } }, ['question']) },
+    run: async (c, i) => searchGuides(String(i.question ?? ''), 3).map((g) => guideFor(g, c.roleIds, c.features)),
+  },
   {
     when: () => true,
     def: { name: 'get_my_profile', description: 'The signed-in person\'s own employee record: name, code, job title, department, manager, hire date, probation and confirmation dates.', input_schema: obj({}) },

@@ -43,6 +43,9 @@ export function openAIClient(cfg: OpenAIConfig, fetchFn: typeof fetch = fetch) {
           if (r.ok) return fromOpenAI(j) as any
           // models sometimes write a malformed tool call: one more try usually fixes it
           if (attempt === 0 && (r.status === 500 || j?.error?.code === 'tool_use_failed')) continue
+          // a short rate-limit pause (the free tiers have a per-minute cap): wait it out once
+          const wait = Number(r.headers.get('retry-after'))
+          if (attempt < 2 && r.status === 429 && wait > 0 && wait <= 6) { await new Promise((ok) => setTimeout(ok, wait * 1000 + 200)); continue }
           // never put the request (it holds the key) in an error: only the status and the service's own words
           const err: any = new Error(`The model service answered ${r.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 200)}` : ''}`)
           err.status = r.status

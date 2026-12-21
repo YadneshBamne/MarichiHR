@@ -32,7 +32,12 @@ assistantRouter.post('/chat', validate(z.object({ body: Chat })), asyncHandler(a
   if (only.length && !only.includes(t?.slug)) throw new AppError('The assistant is not switched on for your company yet.', 403, 'ASSISTANT_NOT_ENABLED')
   const ent = entitlements(t?.plan, t?.addons)
   const features = [...new Set([...(await tenantModules(tenantId)), ...ent.features])]
-  const r = await runAssistant({ tenantId, userId, employeeId, roleIds, features }, { company: t?.name ?? 'your company', name: e ? `${e.firstName} ${e.lastName}` : 'the user' }, messages)
+  let r: Awaited<ReturnType<typeof runAssistant>>
+  try { r = await runAssistant({ tenantId, userId, employeeId, roleIds, features }, { company: t?.name ?? 'your company', name: e ? `${e.firstName} ${e.lastName}` : 'the user' }, messages) } catch (e: any) {
+    // the model service itself failed or said slow down: say so plainly (the reason is only in the server log)
+    if (typeof e?.status === 'number') { console.error('[assistant] model service:', e.message); throw e.status === 429 ? new AppError('The assistant is busy right now. Please try again in a minute.', 429, 'ASSISTANT_BUSY') : new AppError('The assistant could not answer just now. Please try again.', 502, 'ASSISTANT_UNAVAILABLE') }
+    throw e
+  }
   await AuditLog.create({ tenantId, userId, action: 'ASSISTANT_USED', entityType: 'assistant', entityId: userId, newValue: { tools: r.toolsUsed } })
   res.json({ success: true, data: { reply: r.reply, proposals: r.proposals } })
 }))
