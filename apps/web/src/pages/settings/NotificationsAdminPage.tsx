@@ -9,7 +9,7 @@ import Switch from '../../components/ui/Switch'
 const errMsg = (e: any) => e?.response?.data?.message || 'Something went wrong'
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-interface Settings { sms: { enabled: boolean }; email: { enabled: boolean; kinds: Record<string, boolean> }; whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }; push: { enabled: boolean }; quiet: { enabled: boolean; from: string; to: string } }
+interface Settings { sms: { enabled: boolean }; email: { enabled: boolean; kinds?: Record<string, boolean> }; whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }; push: { enabled: boolean }; quiet: { enabled: boolean; from: string; to: string } }
 interface Data { settings: Settings; platform: { email: boolean; emailLive: boolean; whatsapp: boolean; push: boolean; sms: boolean; smsConnected: boolean }; kinds: { key: string; label: string; hint: string; utility: boolean }[]; usedThisMonth: number; timezone: string }
 
 // Settings > Notifications: the company decides which ways of reaching people it uses. Everything always shows in the bell inside MarichiHR.
@@ -50,11 +50,11 @@ export default function NotificationsAdminPage() {
             <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>Inside MarichiHR</div><div className="dim" style={{ fontSize: 13 }}>The bell at the top of the page. Always on.</div></div>
             <span className="pill ok">Always on</span>
           </div>
-          <Row title="Email" body="A short email with a button that opens the right page." on={s.email.enabled} onChange={(v) => up({ email: { ...s.email, enabled: v } })} available={d.platform.email} testChannel="email"
+          <Row title="Email" body="A short email with a button that opens the right page." on={s.email.enabled} onChange={(v) => up({ email: s.email.kinds ? { ...s.email, enabled: v } : { enabled: v } as any })} available={d.platform.email} testChannel="email"
             note={d.platform.emailLive ? undefined : 'The server is in test mode: emails are not really sent yet.'} />
-          {s.email.enabled && d.platform.email && (
+          {s.email.enabled && d.platform.email && s.email.kinds && (
             <details style={{ margin: '-4px 0 8px 0', padding: '10px 14px', border: '1px solid var(--line)', borderRadius: 14 }}>
-              <summary style={{ cursor: 'pointer', fontWeight: 500, fontSize: 14 }}>Choose which emails go out ({d.kinds.filter((k) => s.email.kinds[k.key]).length} of {d.kinds.length} on)</summary>
+              <summary style={{ cursor: 'pointer', fontWeight: 500, fontSize: 14 }}>Choose which emails go out ({d.kinds.filter((k) => s.email.kinds?.[k.key]).length} of {d.kinds.length} on)</summary>
               <p className="dim" style={{ fontSize: 12, margin: '8px 0' }}>Switch on only the emails your company wants to send. Nothing goes out for a kind that is switched off. Password reset and welcome emails are always sent.</p>
               <div style={{ display: 'flex', gap: 8, marginBottom: 6 }}>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => up({ email: { ...s.email, kinds: Object.fromEntries(d.kinds.map((k) => [k.key, true])) } })}>Select all</button>
@@ -63,7 +63,7 @@ export default function NotificationsAdminPage() {
               <div style={{ display: 'grid', gap: 2 }}>
                 {d.kinds.map((k) => (
                   <label key={k.key} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '6px 0', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={!!s.email.kinds[k.key]} onChange={(e) => up({ email: { ...s.email, kinds: { ...s.email.kinds, [k.key]: e.target.checked } } })} style={{ marginTop: 4 }} />
+                    <input type="checkbox" checked={!!s.email.kinds?.[k.key]} onChange={(e) => up({ email: { ...s.email, kinds: { ...(s.email.kinds ?? {}), [k.key]: e.target.checked } } })} style={{ marginTop: 4 }} />
                     <span><span style={{ fontWeight: 500 }}>{k.label}</span><br /><span className="dim" style={{ fontSize: 12 }}>{k.hint}</span></span>
                   </label>
                 ))}
