@@ -18,7 +18,7 @@ const col = (n: string) => mongoose.connection.collection(n)
 const ok = (res: any, data: unknown) => res.json({ success: true, data })
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 21:00')
 const Body = z.object({
-  email: z.object({ enabled: z.boolean() }).strict(),
+  email: z.object({ enabled: z.boolean(), kinds: z.object(Object.fromEntries(WA_KINDS.map((k) => [k.key, z.boolean()]))).strict().optional() }).strict(),
   whatsapp: z.object({ enabled: z.boolean(), kinds: z.object(Object.fromEntries(WA_KINDS.map((k) => [k.key, z.boolean()]))).strict(), monthlyLimit: z.number().int().min(0).max(1_000_000) }).strict(),
   push: z.object({ enabled: z.boolean() }).strict(),
   sms: z.object({ enabled: z.boolean() }).strict(),
@@ -36,7 +36,7 @@ notificationSettingsRouter.put('/', validate(z.object({ body: Body })), asyncHan
   const before = (await getSettings(tenantId))!.s
   const s = normalize(req.body)
   await saveSettings(tenantId, s)
-  await AuditLog.create({ tenantId, userId, action: 'NOTIFY_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, oldValue: { email: before.email.enabled, whatsapp: before.whatsapp.enabled, push: before.push.enabled }, newValue: { email: s.email.enabled, whatsapp: s.whatsapp.enabled, push: s.push.enabled, limit: s.whatsapp.monthlyLimit } })
+  await AuditLog.create({ tenantId, userId, action: 'NOTIFY_SETTINGS_CHANGED', entityType: 'tenant', entityId: tenantId, oldValue: { email: before.email.enabled, emailKinds: Object.values(before.email.kinds).filter(Boolean).length, whatsapp: before.whatsapp.enabled, push: before.push.enabled }, newValue: { email: s.email.enabled, emailKinds: Object.values(s.email.kinds).filter(Boolean).length, whatsapp: s.whatsapp.enabled, push: s.push.enabled, limit: s.whatsapp.monthlyLimit } })
   ok(res, s)
 }))
 

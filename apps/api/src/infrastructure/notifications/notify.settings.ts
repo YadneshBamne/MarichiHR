@@ -26,7 +26,7 @@ export const WA_KINDS: { key: string; label: string; hint: string; utility: bool
 ]
 
 export interface NotifySettings {
-  email: { enabled: boolean }
+  email: { enabled: boolean; kinds: Record<string, boolean> } // the main switch, then one switch for each kind of email (same kinds as WhatsApp)
   whatsapp: { enabled: boolean; kinds: Record<string, boolean>; monthlyLimit: number }
   push: { enabled: boolean }
   sms: { enabled: boolean } // text messages through the company's own SMS provider (Settings > Connections); off until switched on
@@ -38,7 +38,7 @@ export function normalize(raw: any): NotifySettings {
   const r = raw && typeof raw === 'object' ? raw : {}
   const limit = Number(r.whatsapp?.monthlyLimit)
   return {
-    email: { enabled: bool(r.email?.enabled, true) },
+    email: { enabled: bool(r.email?.enabled, true), kinds: Object.fromEntries(WA_KINDS.map((k) => [k.key, bool(r.email?.kinds?.[k.key], true)])) },
     whatsapp: {
       enabled: bool(r.whatsapp?.enabled, false),
       kinds: Object.fromEntries(WA_KINDS.map((k) => [k.key, bool(r.whatsapp?.kinds?.[k.key], k.utility)])),
@@ -87,6 +87,7 @@ export function decide(o: { channel: Channel; s: NotifySettings | null; type: st
     if (!o.hasNumber) return { send: false, reason: 'No valid mobile number' }
   } else {
     if (s && !s[channel].enabled) return { send: false, reason: `${channel === 'email' ? 'Email' : 'Phone alerts'} switched off for the company` }
+    if (s && channel === 'email' && !s.email.kinds[templateFor(type).name.replace(/_v2$/, '')]) return { send: false, reason: 'The company does not send this kind of email' }
     const off = personOff(); if (off) return off
   }
   if (s && channel !== 'email' && inQuiet(o.now, o.tz, s.quiet)) return { send: false, reason: 'Quiet hours: held until morning', holdUntil: nextOpen(o.now, o.tz, s.quiet) }
@@ -178,6 +179,8 @@ if (require.main === module) {
   console.assert(decide({ ...base, channel: 'email', type: 'payslip.released', prefs: { pay: { email: false } } }).send, 'pay email stays on')
   const held: any = decide({ ...base, channel: 'whatsapp', now: night }); console.assert(!held.send && held.holdUntil, 'held at night')
   console.assert(decide({ ...base, channel: 'email', now: night }).send, 'email is not held at night')
+  console.assert(!decide({ ...base, channel: 'email', s: normalize({ email: { enabled: true, kinds: { marichihr_leave_update: false } } }) }).send, 'a kind switched off sends no email')
+  console.assert(decide({ ...base, channel: 'email', s: normalize({ email: { enabled: true, kinds: { marichihr_company_news: false } } }) }).send, 'other kinds still go')
   console.assert(repairNumber('0971234567', 'ZM') === '+260971234567' && repairNumber('260971234567', 'ZM') === '+260971234567' && repairNumber('+260971234567', 'ZM') === null && repairNumber('abc', 'ZM') === null && repairNumber('0971234567', null) === null, 'repair')
   console.assert(validNumber('+260 97-123 4567') && !validNumber('0971234567'), 'valid')
   console.log('notify settings self-check done', WA_TEMPLATES_V2.length === WA_KINDS.length ? '' : 'KINDS MISMATCH')
