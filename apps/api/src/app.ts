@@ -93,6 +93,7 @@ export function createApp() {
   app.use('/api/v1/auth', authRouter)
   // proof that bank details were checked (photo or PDF of the bank letter, statement or cheque) answers first on MongoDB
   if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/employees', authenticate, require('./modules/employees/bank-proof.mongo.router').bankProofRouter)
+  if (process.env.DB_PROVIDER === 'mongo') app.use('/api/v1/employees', authenticate, require('./modules/employees/payment-method.mongo.router').paymentMethodRouter)
   app.use('/api/v1/employees', employeeRouter)
   // Installable apps are gated per company; contracts (under /leave) belong to core employment records
   app.use('/api/v1/leave', authenticate, requireModule('leave', ['/contracts']), leaveRouter)

@@ -117,6 +117,7 @@ payrollRouter.get('/bank-formats', payrollStaffOnly, asyncHandler(async (req, re
 payrollRouter.post('/bank-formats', payrollStaffOnly, validate(z.object({ body: FormatBody })), asyncHandler(async (req, res) => { res.status(201).json({ success: true, data: await bankFormats.save(req.user!, null, req.body) }) }))
 payrollRouter.put('/bank-formats/:id', payrollStaffOnly, validate(z.object({ params: z.object({ id: z.string().uuid() }), body: FormatBody })), asyncHandler(async (req, res) => { res.json({ success: true, data: await bankFormats.save(req.user!, String(req.params.id), req.body) }) }))
 payrollRouter.get('/cycles/:id/bank-file/preview', requirePermission('payroll:disburse'), payrollStaffOnly, payrollController.bankFilePreview)
+payrollRouter.get('/cycles/:id/mobile-money-list', requirePermission('payroll:disburse'), payrollStaffOnly, payrollController.mobileMoneyList)
 payrollRouter.get('/cycles/:id/bank-file', requirePermission('payroll:disburse'), payrollStaffOnly, payrollController.bankFile)
 payrollRouter.get('/cycles/:id/gl-export', requirePermission('payroll:read'), payrollStaffOnly, payrollController.glExport)
 

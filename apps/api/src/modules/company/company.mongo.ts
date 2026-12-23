@@ -54,7 +54,7 @@ export function shape(t: any) {
     plan: entitlements(t.plan, t.addons).plan, addons: t.addons ?? [], entitlements: entitlements(t.plan, t.addons),
     onboardedAt: t.onboardedAt, employeeCodePrefix: t.employeeCodePrefix, employeeCodeDigits: t.employeeCodeDigits,
     address: t.address ?? null, poBox: t.poBox ?? null, phone: t.phone ?? null, mobile: t.mobile ?? null, contactEmail: t.contactEmail ?? null, website: t.website ?? null,
-    hiddenNav: t.hiddenNav ?? [], attendanceStartsOn: t.attendanceStartsOn ?? null, payrollRounding: t.payrollRounding === 'whole' ? 'whole' : 'none', payrollApprovals: t.payrollApprovals === 'one' ? 'one' : 'two',
+    hiddenNav: t.hiddenNav ?? [], attendanceStartsOn: t.attendanceStartsOn ?? null, payrollRounding: t.payrollRounding === 'whole' ? 'whole' : t.payrollRounding === 'net' ? 'net' : 'none', payrollApprovals: t.payrollApprovals === 'one' ? 'one' : 'two',
   }
 }
 

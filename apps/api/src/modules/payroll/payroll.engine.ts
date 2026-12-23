@@ -53,7 +53,7 @@ export interface EngineInput {
   // Statutory tables in force for the pay period (and India year-to-date figures) behind the tax functions
   statutory?: StatutoryContext
   // 'whole': every amount on the payslip is rounded to a whole currency unit (4000.29 becomes 4000); default 'none' keeps cents
-  rounding?: 'none' | 'whole'
+  rounding?: 'none' | 'whole' | 'net' // whole: every amount to a whole unit; net: lines keep cents, only the net pay is rounded to a whole unit
 }
 
 export interface EngineLine {
@@ -221,7 +221,7 @@ export function runPayrollEngine(input: EngineInput): EngineResult {
       appearsOnPayslip: true,
     })
   })
-  const netPay = rnd(netBeforeReimbursements + reimbursementTotal)
+  const netPay = input.rounding === 'net' ? Math.round(netBeforeReimbursements + reimbursementTotal + Number.EPSILON) : rnd(netBeforeReimbursements + reimbursementTotal)
 
   return { lines, gross, totalDeductions, netPay, reimbursementTotal, categories, warnings }
 }

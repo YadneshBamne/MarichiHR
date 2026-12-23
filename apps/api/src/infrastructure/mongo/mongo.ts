@@ -36,7 +36,7 @@ export const Tenant = model('Tenant', 'tenants', { employeeCodeSeq: N,
   notifySettings: Schema.Types.Mixed, notifyUsage: Schema.Types.Mixed, // the company's choices for email, WhatsApp and phone alerts; WhatsApp messages used this month
   employerNumbers: Schema.Types.Mixed, // the company's registration numbers with ZRA, NAPSA, NHIMA and WCFCB, printed in the statutory files
   payrollChangeLimitPct: N, payrollApprovals: S, payrollBlockFinalise: B, expenseMaxAgeDays: N, salarySignoffPct: N, mfaRequiredForAdmins: B, payslipTemplate: Schema.Types.Mixed, // flag pay that moves more than this % (default 10); 'one' lets a single Payroll admin approve (default two); the company's payslip layout choices
-  payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; empty keeps cents
+  payrollRounding: S, // 'whole' rounds every payslip amount to a whole currency unit; 'net' rounds only the net pay; empty keeps cents
   attendanceStartsOn: S, // YYYY-MM-DD: the nightly job marks nobody absent before this day
   address: S, poBox: S, phone: S, mobile: S, contactEmail: S, website: S, hiddenNav: { type: [S], default: [] }, // shown on payslips; hiddenNav = menu items this company does not want
   modules: { type: [S], default: [] }, plan: S, addons: { type: [S], default: [] }, employeeCodePrefix: { type: S, default: 'EMP' }, employeeCodeDigits: { type: N, default: 4 },
@@ -80,6 +80,7 @@ export const Employee = model('Employee', 'employees', {
   employmentType: { type: S, default: 'full_time' }, employmentStatus: { type: S, default: 'active' },
   hireDate: { type: D, required: true }, probationEndDate: D, confirmationDate: D, exitDate: D, exitReason: S,
   customFields: Schema.Types.Mixed, bankName: S, bankAccountNo: S, bankIfscSwift: S, bankVerified: { type: B, default: false },
+  payMethod: S, momoNetwork: S, momoNumber: S, momoLast4: S, momoVerified: { type: B, default: false }, momoVerifiedBy: S, momoVerifiedAt: D, momoEnteredBy: S, momoCheckedAgainst: S, momoCheckNote: S, // how the person is paid (bank | mobile_money | cash); the mobile money number is stored encrypted
   bankVerifiedBy: S, bankVerifiedAt: D, bankCheckedAgainst: S, bankCheckNote: S, bankProofs: [Schema.Types.Mixed], active: { type: B, default: true }, archivedAt: D, archivedBy: S, archiveReason: S,
 }, [
   [{ tenantId: 1, employeeCode: 1 }, { unique: true }],

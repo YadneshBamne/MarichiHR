@@ -80,13 +80,14 @@ function RoundingCard({ company }: { company: any }) {
   const { update } = useCompanyWrite()
   const { hasRole } = useAuth()
   const toast = useToast()
-  const current: 'none' | 'whole' = company.payrollRounding === 'whole' ? 'whole' : 'none'
-  const save = async (v: 'none' | 'whole') => { try { await update.mutateAsync({ payrollRounding: v }); toast(v === 'whole' ? 'Payslips will use whole amounts' : 'Payslips will keep cents') } catch (e) { toast(errMsg(e), 'error') } }
+  const current: 'none' | 'whole' | 'net' = company.payrollRounding === 'whole' ? 'whole' : company.payrollRounding === 'net' ? 'net' : 'none'
+  const save = async (v: 'none' | 'whole' | 'net') => { try { await update.mutateAsync({ payrollRounding: v }); toast(v === 'whole' ? 'Payslips will use whole amounts' : v === 'net' ? 'Only the net pay will be rounded' : 'Payslips will keep cents') } catch (e) { toast(errMsg(e), 'error') } }
   const canEdit = hasRole('system_admin') || hasRole('hr_admin') || hasRole('payroll_admin')
   return (
     <section data-card className="card" style={{ padding: 24, display: 'grid', gap: 12, marginTop: 'var(--gap)' }}>
-      <div><h2 style={{ fontSize: 18 }}>Payslip rounding</h2><p className="dim" style={{ fontSize: 13, marginTop: 2 }}>Round every amount on the payslip (earnings, deductions, tax and net pay) to a whole number, so 4,000.29 becomes 4,000. It applies the next time you run payroll; a run that is already done keeps its figures.</p></div>
+      <div><h2 style={{ fontSize: 18 }}>Payslip rounding</h2><p className="dim" style={{ fontSize: 13, marginTop: 2 }}>Choose how payslip amounts are rounded. Whole numbers: every line (earnings, deductions, tax and net pay) is rounded, so 4,000.29 becomes 4,000. Net pay only: lines keep their cents and just the net pay is rounded to a whole number, which matches most spreadsheets. With cents: nothing is rounded. It applies the next time you run payroll; a run that is already done keeps its figures.</p></div>
       <div className="chips" style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className={`chip${current === 'net' ? ' is-on' : ''}`} aria-pressed={current === 'net'} disabled={!canEdit || update.isPending} onClick={() => save('net')}>Net pay only</button>
         <button type="button" className={`chip${current === 'whole' ? ' is-on' : ''}`} aria-pressed={current === 'whole'} disabled={!canEdit || update.isPending} onClick={() => save('whole')}>Whole numbers</button>
         <button type="button" className={`chip${current === 'none' ? ' is-on' : ''}`} aria-pressed={current === 'none'} disabled={!canEdit || update.isPending} onClick={() => save('none')}>With cents</button>
       </div>

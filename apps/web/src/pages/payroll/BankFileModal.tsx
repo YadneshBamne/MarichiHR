@@ -44,7 +44,14 @@ export default function BankFileModal({ cycleId, open, onClose }: { cycleId: str
   const chosenPreset = adding === '' ? null : fm?.presets[Number(adding)]
   const chosenFormat = (fm?.formats ?? []).find((f) => f.id === formatId)
 
-  const excluded: any[] = data?.excluded || []
+  const momoOut: any[] = (data?.excluded || []).filter((e: any) => /mobile money/.test(e.reason))
+  const mm = data?.mobileMoney, cashInfo = data?.cash
+  const [mmBusy, setMmBusy] = useState(false)
+  const downloadMomo = async () => {
+    setError(''); setMmBusy(true)
+    try { await downloadCsv(`/payroll/cycles/${cycleId}/mobile-money-list`, { ...(momoOut.length > 0 && { allowPartial: true }) }) } catch (err: any) { setError(err?.response?.data?.message || 'Could not make the mobile money list') } finally { setMmBusy(false) }
+  }
+  const excluded: any[] = (data?.excluded || []).filter((e: any) => !/mobile money/.test(e.reason))
   const included: any[] = data?.included || []
   const blocked = excluded.length > 0 && !partial
   const previewError = (loadError as any)?.response?.data?.message
@@ -69,9 +76,19 @@ export default function BankFileModal({ cycleId, open, onClose }: { cycleId: str
         <div style={{ backgroundColor: 'var(--danger-bg)', color: 'var(--danger)', borderRadius: 12, padding: '10px 12px', fontSize: 13 }}>{previewError}</div>
       ) : data ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {(mm?.count > 0 || momoOut.length > 0 || cashInfo?.count > 0) && (
+            <div style={{ border: '1px solid var(--line)', borderRadius: 14, padding: 14, display: 'grid', gap: 8, fontSize: 13 }}>
+              {(mm?.count > 0 || momoOut.length > 0) && (<>
+                <div><strong>Paid by mobile money:</strong> {mm?.count ?? 0} {mm?.count === 1 ? 'person' : 'people'}{mm?.count > 0 && <>, {money(mm.total, data.currency)} in total</>}.</div>
+                {momoOut.length > 0 && <div style={{ color: 'var(--danger)' }}>Left out: {momoOut.map((e: any) => `${e.name} (${e.reason})`).join(', ')}.</div>}
+                <div><button type="button" className="btn btn-sm" disabled={mmBusy || !(mm?.count > 0)} onClick={downloadMomo}>{mmBusy ? 'Preparing…' : 'Download mobile money list (CSV)'}</button></div>
+              </>)}
+              {cashInfo?.count > 0 && <div><strong>Paid in cash:</strong> {cashInfo.count} {cashInfo.count === 1 ? 'person' : 'people'}, {money(cashInfo.total, data.currency)} in total. Nothing to upload; keep a signed receipt for each.</div>}
+            </div>
+          )}
           <div style={{ border: '1px solid var(--line)', borderRadius: 14, overflow: 'hidden' }}>
             {included.length === 0 ? (
-              <div style={{ padding: 20, textAlign: 'center', color: 'var(--faint)', fontSize: 13 }}>No employees are payable yet.</div>
+              <div style={{ padding: 20, textAlign: 'center', color: 'var(--faint)', fontSize: 13 }}>No one in this run is paid by bank yet.</div>
             ) : (
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead><tr>{['Employee', 'Bank', 'Account', 'Amount'].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>

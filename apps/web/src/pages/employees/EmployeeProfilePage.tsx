@@ -8,6 +8,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import Badge from '../../components/ui/Badge'
 import ChatterPanel from '../../components/ChatterPanel'
 import BankDetailsCard from './BankDetailsCard'
+import PaymentMethodCard from './PaymentMethodCard'
 import AccessCard from '../../components/company/AccessCard'
 import Avatar from '../../components/ui/Avatar'
 import Icon from '../../components/ui/Icon'
@@ -158,7 +159,8 @@ export default function EmployeeProfilePage() {
             <InfoRow label="Manager" value={employee.manager?.user?.fullName ?? (isHR ? 'No manager set. Use Change position below to assign one.' : undefined)} />
             <InfoRow label="Resource Calendar" value={employee.resourceCalendar?.name} />
 
-            {canSeeBank && employee.active !== false && <BankDetailsCard employee={employee} />}
+            {canSeeBank && employee.active !== false && <PaymentMethodCard employee={employee} />}
+            {canSeeBank && employee.active !== false && (!employee.payMethod || employee.payMethod === 'bank') && <BankDetailsCard employee={employee} />}
 
             {rec && <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 26, marginTop: 8 }}><FieldsCard rec={rec} sections={['job']} title="Employment details" /><PositionHistory rec={rec} /></div>}
 

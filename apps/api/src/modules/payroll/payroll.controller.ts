@@ -122,6 +122,14 @@ export const payrollController = {
     res.send(csv)
   }),
 
+  mobileMoneyList: asyncHandler(async (req: Request, res: Response) => {
+    const { tenantId, userId } = req.user!
+    const { csv, filename } = await (payrollService as any).generateMobileMoneyList(id(req), tenantId, userId, { allowPartial: req.query.allowPartial === 'true' })
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.send(csv)
+  }),
+
   glExport: asyncHandler(async (req: Request, res: Response) => {
     const { tenantId, userId } = req.user!
     const { csv, filename } = await payrollService.generateGlExport(id(req), tenantId, userId)

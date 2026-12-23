@@ -181,7 +181,7 @@ export async function assertRefsInTenant(tenantId: string, refs: { parentOrgUnit
 }
 
 function toSafeEmployee<T extends Record<string, any>>(employee: T) {
-  const { bankAccountNo, bankProofs, ...rest } = employee
+  const { bankAccountNo, bankProofs, momoNumber: _momo, ...rest } = employee
   let bankAccountLast4: string | null = null
   if (bankAccountNo) {
     try { bankAccountLast4 = last4(decryptField(bankAccountNo)) } catch { console.warn(`[bank] could not decrypt account number for employee ${rest.id}`) }
@@ -200,7 +200,8 @@ function shapeEmployeeForViewer(employee: Record<string, any>, user: AccessUser)
   const safe: Record<string, any> = toSafeEmployee(employee)
   if (!canCompensation) delete safe.contracts
   if (!hasAnyRole(user, 'payroll_admin', 'compliance_officer')) for (const key of ['bankCheckedAgainst', 'bankCheckNote', 'bankProofs']) delete safe[key] // evidence only for Payroll and Compliance
-  if (!canBank) for (const key of ['bankAccountLast4', 'bankName', 'bankIfscSwift', 'bankVerified', 'bankVerifiedBy', 'bankVerifiedAt']) delete safe[key]
+  if (!hasAnyRole(user, 'payroll_admin', 'compliance_officer')) for (const key of ['momoCheckedAgainst', 'momoCheckNote', 'momoEnteredBy']) delete safe[key]
+  if (!canBank) for (const key of ['bankAccountLast4', 'bankName', 'bankIfscSwift', 'bankVerified', 'bankVerifiedBy', 'bankVerifiedAt', 'payMethod', 'momoNetwork', 'momoLast4', 'momoVerified', 'momoVerifiedBy', 'momoVerifiedAt', 'momoEnteredBy']) delete safe[key]
   return safe
 }
 

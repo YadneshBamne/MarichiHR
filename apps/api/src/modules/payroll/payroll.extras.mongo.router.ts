@@ -94,6 +94,7 @@ async function cycleOf(req: any) {
   return c
 }
 // People a run is meant to cover (everyone active, narrowed by the run's legal entity and pay group)
+import { routeOf } from './payment-route'
 const eligible = (c: any) => ({ tenantId: c.tenantId, active: true, employmentStatus: { $ne: 'terminated' }, ...(c.legalEntityId && { legalEntityId: c.legalEntityId }), ...(c.payGroupId && { payGroupId: c.payGroupId }) })
 
 // ─── Before the run: is everything ready? ───
@@ -101,7 +102,7 @@ payrollExtrasRouter.get('/cycles/:id/precheck', validate(z.object({ params: idp 
   const c = await cycleOf(req)
   const tenantId = c.tenantId
   const mods = await tenantModules(tenantId)
-  const emps: any[] = await Employee.find(eligible(c)).select('firstName lastName employeeCode hireDate bankName bankAccountNo bankVerified').lean()
+  const emps: any[] = await Employee.find(eligible(c)).select('firstName lastName employeeCode hireDate bankName bankAccountNo bankVerified payMethod momoNetwork momoNumber momoVerified').lean()
   const ids = emps.map((e) => e._id)
   const contracts: any[] = c.offCycle ? [] : await EmployeeContract.find({ employeeId: { $in: ids }, active: true, status: { $in: ['running', 'expired'] }, effectiveFrom: { $lte: c.payPeriodEnd }, $or: [{ effectiveUntil: null }, { effectiveUntil: { $exists: false } }, { effectiveUntil: { $gte: c.payPeriodStart } }] }).lean()
   const cBy = new Map<string, any>(contracts.map((k) => [k.employeeId, k]))
@@ -117,9 +118,15 @@ payrollExtrasRouter.get('/cycles/:id/precheck', validate(z.object({ params: idp 
     const noStructure = emps.filter((e) => cBy.has(e._id) && !cBy.get(e._id).salaryStructureId)
     add('structure', 'Every contract has a salary structure', noStructure.length ? `${noStructure.length} contracts have no salary structure and will be left out.` : 'Every contract has a salary structure.', 'check', noStructure.length, pick(noStructure), { label: 'Salary structures', path: '/compensation' })
     const paid = emps.filter((e) => cBy.has(e._id))
-    const noBank = paid.filter((e) => !e.bankName || !e.bankAccountNo)
+    const viaBank = paid.filter((e) => routeOf(e) === 'bank'), viaMomo = paid.filter((e) => routeOf(e) === 'mobile_money')
+    const noBank = viaBank.filter((e) => !e.bankName || !e.bankAccountNo)
     add('bank', 'Bank details are in', noBank.length ? `${noBank.length} people have no bank details. They are paid in the run, but the bank file leaves them out.` : 'Everyone has bank details.', 'check', noBank.length, pick(noBank), { label: 'Open the people list', path: '/employees' })
-    const unverified = paid.filter((e) => e.bankName && e.bankAccountNo && !e.bankVerified)
+    const unverified = viaBank.filter((e) => e.bankName && e.bankAccountNo && !e.bankVerified)
+    const noMomo = viaMomo.filter((e) => !e.momoNetwork || !e.momoNumber), uncheckedMomo = viaMomo.filter((e) => e.momoNetwork && e.momoNumber && !e.momoVerified)
+    if (viaMomo.length) {
+      add('momo', 'Mobile money numbers are in', noMomo.length ? `${noMomo.length} people are paid by mobile money but have no network or number. The mobile money list leaves them out.` : 'Everyone paid by mobile money has a number.', 'check', noMomo.length, pick(noMomo), { label: 'Open people', path: '/employees' })
+      add('momo_verified', 'Mobile money numbers are checked', uncheckedMomo.length ? `${uncheckedMomo.length} mobile money numbers have not been checked by a second Payroll admin yet. The mobile money list leaves them out until then.` : 'All mobile money numbers have been checked.', 'check', uncheckedMomo.length, pick(uncheckedMomo), { label: 'Open people', path: '/employees' })
+    }
     add('bank_verified', 'Bank details are checked', unverified.length ? `${unverified.length} people have bank details that a second person has not checked yet. The bank file leaves them out until then.` : 'All bank details have been checked.', 'check', unverified.length, pick(unverified), { label: 'Open the people list', path: '/employees' })
     // Bank details changed since the last finalised payroll: a changed account is the usual way pay is diverted, so ask for a second look
     const lastDone: any = await PayrollCycle.findOne({ tenantId, status: { $in: ['disbursed', 'locked'] }, _id: { $ne: c._id } }).sort({ disbursedAt: -1 }).select('disbursedAt').lean()

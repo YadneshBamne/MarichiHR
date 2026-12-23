@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { routeProblem, routeOf } from './payment-route'
 import mongoose from 'mongoose'
 import { runPayrollEngine, EngineExtraLine } from './payroll.engine'
 import { PAYROLL_CONFIG } from './payroll.config'
@@ -32,6 +33,9 @@ const dstr = (d: Date) => d.toISOString().slice(0, 10)
 const toDate = (s: string) => new Date(`${s}T00:00:00.000Z`)
 const maxStr = (...a: string[]) => a.reduce((x, y) => (x > y ? x : y))
 const minStr = (...a: string[]) => a.reduce((x, y) => (x < y ? x : y))
+import { formulaSafe } from '../../shared/utils/csv'
+const MOMO_LABEL: Record<string, string> = { mtn: 'MTN MoMo', airtel: 'Airtel Money', zamtel: 'Zamtel Kwacha', other: 'Other mobile money' }
+const csvSafe = (v: string) => { const t = formulaSafe(v); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 const ser = (d: any) => { if (!d) return d; const { _id, ...rest } = d; return { id: _id, ...rest } }
 const col = (n: string) => mongoose.connection.collection(n)
@@ -86,13 +90,13 @@ async function contractForPeriod(employeeId: string, start: Date, end: Date) {
   return { ...ser(c), salaryStructure: s && { ...ser({ ...s, rules: undefined }), rules } }
 }
 
-// The company's rounding choice (whole kwacha or cents), read once a few seconds at a time
-const roundingCache = new Map<string, { v: 'none' | 'whole'; t: number }>()
-async function roundingFor(tenantId: string): Promise<'none' | 'whole'> {
+// The company's rounding choice (every amount whole, only the net pay whole, or cents everywhere), read once a few seconds at a time
+const roundingCache = new Map<string, { v: 'none' | 'whole' | 'net'; t: number }>()
+async function roundingFor(tenantId: string): Promise<'none' | 'whole' | 'net'> {
   const hit = roundingCache.get(tenantId)
   if (hit && Date.now() - hit.t < 10_000) return hit.v
   const t: any = await Tenant.findById(tenantId).select('payrollRounding').lean()
-  const v = t?.payrollRounding === 'whole' ? 'whole' : 'none'
+  const v = t?.payrollRounding === 'whole' ? 'whole' : t?.payrollRounding === 'net' ? 'net' : 'none'
   roundingCache.set(tenantId, { v, t: Date.now() })
   return v
 }
@@ -217,8 +221,10 @@ export async function computeEmployeePayslip(emp: any, cycle: any, cycleInputs: 
   const basicNow = result.lines.filter((l: any) => l.categoryCode === 'BASIC').reduce((a: number, l: any) => a + l.amount, 0)
   const shareWarn = await basicShareWarning(emp.tenantId, emp, basicNow, result.gross)
   if (shareWarn) warnings.push(shareWarn)
-  if (cycle.tenantId && (!emp.bankName || !emp.bankAccountNo)) warnings.push('No bank details: the bank file will leave this person out. HR adds them on the person’s profile.')
-  else if (cycle.tenantId && !emp.bankVerified) warnings.push('Bank details not verified yet: the bank file will leave this person out until a second person verifies them.')
+  if (cycle.tenantId) {
+    const rp = routeProblem(emp), mm = routeOf(emp) === 'mobile_money'
+    if (rp) warnings.push(rp.startsWith('No') ? `${rp}: the ${mm ? 'mobile money list' : 'bank file'} will leave this person out. HR adds them on the person’s profile.` : `${rp}: the ${mm ? 'mobile money list' : 'bank file'} will leave this person out until a second person checks them.`)
+  }
   const workDays = Math.max(0, round2(windowWorking.length - lwpDays - paidLeaveDays))
   const h = PAYROLL_CONFIG.STANDARD_HOURS_PER_DAY
 
@@ -266,7 +272,7 @@ async function offCyclePayslip(emp: any, cycle: any, inputs: any[]) {
 }
 
 const payslipView = async (docs: any[]) => {
-  const emps = new Map<string, any>(((await Employee.find({ _id: { $in: docs.map((p) => p.employeeId) } }).select('employeeCode firstName lastName bankName bankAccountNo bankVerified bankIfscSwift tenantId').lean()) as any[]).map((e) => [e._id, e]))
+  const emps = new Map<string, any>(((await Employee.find({ _id: { $in: docs.map((p) => p.employeeId) } }).select('employeeCode firstName lastName bankName bankAccountNo bankVerified bankIfscSwift tenantId payMethod momoNetwork momoNumber momoVerified').lean()) as any[]).map((e) => [e._id, e]))
   return docs.map((p) => ({ ...ser(p), lines: p.lines.map(ser), workedDays: p.workedDays.map(ser), employee: ser(emps.get(p.employeeId)) }))
 }
 
@@ -401,8 +407,7 @@ export const payrollService = {
       if (ps.lwpDays > 0) flags.push('lwp_days')
       if (ps.netPay < 0) flags.push('negative_net')
       if (!(ps.grossEarnings > 0)) flags.push('zero_gross')
-      if (!ps.employee.bankName || !ps.employee.bankAccountNo) flags.push('no_bank_details')
-      else if (!ps.employee.bankVerified) flags.push('bank_unverified')
+      { const rp = routeProblem(ps.employee); if (rp) flags.push(rp.startsWith('No') ? 'no_bank_details' : 'bank_unverified') }
       const tax = ps.lines.filter((l: any) => l.category === 'TAX').reduce((s: number, l: any) => s + l.amount, 0)
       if (ps.grossEarnings > 0 && tax / ps.grossEarnings > 0.45) flags.push('tax_over_45_percent')
       if (ps.lines.some((l: any) => l.sourceRefType === 'payroll_input')) flags.push('manual_input')
@@ -603,17 +608,19 @@ export const payrollService = {
 
   // ─── BANK FILE ───
   async getBankFilePreview(cycleId: string, tenantId: string) {
-    const { included, excluded, currency, totalAmount, cycleId: id } = await evaluateBankEligibility(cycleId, tenantId)
-    return { cycleId: id, included: included.map(({ accountNumber: _omit, branchSwift: _b, ...safe }) => safe), excluded, totalAmount, currency }
+    const { included, excluded, currency, totalAmount, cycleId: id, momo, momoTotal, cash, cashTotal } = await evaluateBankEligibility(cycleId, tenantId)
+    return { cycleId: id, included: included.map(({ accountNumber: _omit, branchSwift: _b, ...safe }) => safe), excluded, totalAmount, currency: currency || momo[0]?.currency || '', mobileMoney: { count: momo.length, total: momoTotal, people: momo.map(({ number, ...r }) => ({ ...r, numberLast4: last4(number) })) }, cash: { count: cash.length, total: cashTotal, people: cash } }
   },
 
   async generateBankFile(cycleId: string, tenantId: string, userId: string, opts: { allowPartial: boolean; formatId?: string; paymentDate?: string }) {
-    const { cycle, included, excluded, totalAmount } = await evaluateBankEligibility(cycleId, tenantId)
+    const ev = await evaluateBankEligibility(cycleId, tenantId)
+    const { cycle, included, totalAmount } = ev
+    const excluded = ev.excluded.filter((e) => !/mobile money/.test(e.reason)) // people paid by mobile money are not part of the bank file
     if (excluded.length > 0 && !opts.allowPartial) {
       const who = excluded.map((e) => `${e.name} (${e.employeeCode}): ${e.reason}`).join('; ')
       throw new AppError(`Cannot generate the bank file — ${excluded.length} employee(s) excluded: ${who}. Resolve them or allow a partial file.`, 409)
     }
-    if (included.length === 0) throw new AppError('No payable employees to include in the bank file', 400)
+    if (included.length === 0) throw new AppError(ev.momo.length || ev.cash.length ? 'Nobody in this run is paid by bank. Use the mobile money list.' : 'No payable employees to include in the bank file', 400)
     const period = dstr(cycle.payPeriodStart).slice(0, 7)
     const bankRows = (included.map((r) => ({ employeeCode: r.employeeCode, name: r.name, bankName: r.bankName, accountNumber: r.accountNumber, branchSwift: r.branchSwift, amount: r.amount, currency: r.currency, reference: `SAL-${period}-${r.employeeCode}` })))
     const layout = await formatFor(tenantId, opts.formatId)
@@ -621,6 +628,21 @@ export const payrollService = {
     const sha256 = crypto.createHash('sha256').update(csv).digest('hex')
     await audit({ tenantId, userId, action: 'PAYROLL_BANK_FILE_GENERATED', entityType: 'payroll_cycle', entityId: cycleId, newValue: { employees: included.length, totalAmount, sha256, allowPartial: opts.allowPartial } })
     return { csv, filename: `bank-file-${period}${layout ? `-${layout.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}` : ''}.${fileExt(layout)}` }
+  },
+
+  // The mobile money list: one row per person paid by mobile money, ready to upload to a bulk-payment service or work through by hand
+  async generateMobileMoneyList(cycleId: string, tenantId: string, userId: string, opts: { allowPartial: boolean }) {
+    const { cycle, excluded, momo, momoTotal } = await evaluateBankEligibility(cycleId, tenantId)
+    const mine = excluded.filter((e) => /mobile money/.test(e.reason))
+    if (mine.length > 0 && !opts.allowPartial) throw new AppError(`Cannot make the mobile money list: ${mine.length} person(s) left out: ${mine.map((e) => `${e.name} (${e.employeeCode}): ${e.reason}`).join('; ')}. Resolve them or allow a partial list.`, 409)
+    if (!momo.length) throw new AppError('Nobody in this run is paid by mobile money', 400)
+    if (new Set(momo.map((r) => r.currency)).size > 1) throw new AppError('A mobile money list cannot mix currencies', 409)
+    const period = dstr(cycle.payPeriodStart).slice(0, 7)
+    const cell = (v: string | number) => csvSafe(String(v))
+    const lines = [['Employee ID', 'Name', 'Network', 'Mobile number', 'Amount', 'Currency', 'Reference'].join(','), ...momo.map((r) => [r.employeeCode, r.name, MOMO_LABEL[r.network] ?? r.network, r.number, r.amount.toFixed(2), r.currency, `Salary ${period}`].map(cell).join(','))]
+    const csv = lines.join('\r\n') + '\r\n'
+    await audit({ tenantId, userId, action: 'PAYROLL_MOMO_LIST_GENERATED', entityType: 'payroll_cycle', entityId: cycleId, newValue: { people: momo.length, total: momoTotal, sha256: crypto.createHash('sha256').update(csv).digest('hex'), allowPartial: opts.allowPartial } })
+    return { csv, filename: `mobile-money-${period}.csv` }
   },
 
   // ─── GL EXPORT ───
@@ -651,8 +673,21 @@ async function evaluateBankEligibility(cycleId: string, tenantId: string) {
   payslips.sort((a, b) => String(a.employee.employeeCode).localeCompare(String(b.employee.employeeCode)))
   const included: { employeeCode: string; name: string; bankName: string; accountNumber: string; branchSwift: string; accountLast4: string; amount: number; currency: string }[] = []
   const excluded: { employeeCode: string; name: string; reason: string }[] = []
+  const momo: { employeeCode: string; name: string; network: string; number: string; amount: number; currency: string }[] = []
+  const cash: { employeeCode: string; name: string; amount: number }[] = []
   for (const p of payslips) {
     const e = p.employee, name = `${e.firstName} ${e.lastName}`
+    const route = routeOf(e)
+    if (route === 'cash') { if (p.netPay > 0) cash.push({ employeeCode: e.employeeCode, name, amount: p.netPay }); continue }
+    if (route === 'mobile_money') {
+      if (!e.momoNetwork || !e.momoNumber) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'no mobile money details' }); continue }
+      if (!e.momoVerified) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'mobile money details not checked' }); continue }
+      if (!(p.netPay > 0)) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'net pay is zero or negative' }); continue }
+      let number = ''
+      try { number = decryptField(e.momoNumber) } catch { excluded.push({ employeeCode: e.employeeCode, name, reason: 'mobile money details could not be read' }); continue }
+      momo.push({ employeeCode: e.employeeCode, name, network: e.momoNetwork, number, amount: p.netPay, currency: p.currency })
+      continue
+    }
     if (!e.bankName || !e.bankAccountNo) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'no bank details' }); continue }
     if (!e.bankVerified) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'bank details not verified' }); continue }
     if (!(p.netPay > 0)) { excluded.push({ employeeCode: e.employeeCode, name, reason: 'net pay is zero or negative' }); continue }
@@ -662,5 +697,6 @@ async function evaluateBankEligibility(cycleId: string, tenantId: string) {
   }
   if (new Set(included.map((i) => i.currency)).size > 1) throw new AppError('A bank file cannot mix currencies', 409)
   const totalAmount = round2(included.reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100)
-  return { cycleId, cycle, included, excluded, totalAmount, currency: included[0]?.currency ?? payslips[0]?.currency ?? '' }
+  const momoTotal = round2(momo.reduce((t, r) => t + Math.round(r.amount * 100), 0) / 100), cashTotal = round2(cash.reduce((t, r) => t + Math.round(r.amount * 100), 0) / 100)
+  return { cycleId, cycle, included, excluded, momo, momoTotal, cash, cashTotal, totalAmount, currency: included[0]?.currency ?? payslips[0]?.currency ?? '' }
 }
