@@ -80,6 +80,27 @@ const ctxOf = async (token) => {
     check(gl[0].topic === 'Apply for leave' && gl[0].thisPersonMayDoIt === true && gl[0].steps.length >= 3, 'and how to apply for leave, which she may do')
     check(JSON.parse(await tools.runTool(aCtx, 'app_guide', { question: 'run payroll' }, out))[0].thisPersonMayDoIt === false, 'HR is not a Payroll admin either: pay stays with Payroll')
     check(engine.tidyReply('**Steps**\n* one\n* two') === '**Steps**\n\n- one\n\n- two' || engine.tidyReply('**Steps**\n* one\n* two') === '**Steps**\n\n- one\n- two', 'replies are tidied into simple lists')
+    // leave tools: only her own numbers
+    const lt = await db.collection('leave_types').findOne({ tenantId: A.tenantId })
+    await db.collection('leave_balances').updateOne({ employeeId: mary.id, leaveTypeId: lt._id }, { $set: { balanceDays: 21, usedDays: 5, pendingDays: 2 } }, { upsert: true })
+    check(names(maryCtx).includes('get_my_leave_balances') && names(maryCtx).includes('get_my_leave_requests'), 'the leave tools are offered when the company has leave')
+    const lb = JSON.parse(await tools.runTool(maryCtx, 'get_my_leave_balances', {}, out))
+    check(lb.some((x) => x.leaveType === lt.name && x.availableDays === 14 && x.usedDays === 5), 'her leave balance: 21 credited, 5 used, 2 waiting, 14 available')
+    check(JSON.stringify(lb).indexOf('employeeId') < 0, 'with no ids in the answer')
+    // company policies: found by meaning of the words, only her company\'s
+    const pol = await call('POST', '/policies', A.owner, { title: 'Remote work policy', category: 'HR', body: 'Staff may work from home on Fridays with their manager\'s agreement. Core hours are 10:00 to 15:00.', requiresAcceptance: false, acceptWithinDays: 7, critical: false })
+    await call('POST', `/policies/${pol.data.id}/publish`, A.owner, {})
+    const polB = await call('POST', '/policies', B.owner, { title: 'Secret beta rule', category: 'HR', body: 'Beta staff may work from home any day.', requiresAcceptance: false, acceptWithinDays: 7, critical: false })
+    await call('POST', `/policies/${polB.data.id}/publish`, B.owner, {})
+    const polFound = JSON.parse(await tools.runTool(maryCtx, 'search_company_policies', { question: 'Can I work from home on Friday?' }, out))
+    check(Array.isArray(polFound) && polFound[0].policy === 'Remote work policy' && /10:00 to 15:00/.test(polFound[0].text), 'the policy search finds the right policy and its text')
+    check(!JSON.stringify(polFound).includes('Secret beta rule'), 'and never another company\'s')
+    check(/No policy mentions/.test(JSON.stringify(JSON.parse(await tools.runTool(maryCtx, 'search_company_policies', { question: 'telescope spaceship' }, out)))), 'a question no policy covers says so')
+    // feedback: anyone may rate, only a System admin reads
+    check((await call('POST', '/assistant/feedback', maryTok, { rating: 'down', question: 'How many days?', answer: 'I cannot see it' })).status === 201, 'an employee can rate an answer')
+    check((await call('GET', '/assistant/feedback', maryTok)).status === 403, 'but cannot read the feedback')
+    const fb = await call('GET', '/assistant/feedback', A.owner)
+    check(fb.status === 200 && fb.data.notHelpful === 1 && fb.data.items[0].question === 'How many days?', 'a System admin reads it')
     const mine = JSON.parse(await tools.runTool(maryCtx, 'get_my_helpdesk_tickets', {}, out))
     check(mine.length === 1 && mine[0].subject === 'Alpha ticket', 'Mary sees her own ticket')
     check(JSON.parse(await tools.runTool(maryCtx, 'get_my_payslips', {}, out)).length === 0, 'no released payslips: an empty list, not someone else\'s')
@@ -94,6 +115,7 @@ const ctxOf = async (token) => {
       { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'get_my_helpdesk_tickets', input: {} }, { type: 'tool_use', id: 't2', name: 'propose_helpdesk_ticket', input: { categoryName: 'Payroll and payslips', subject: 'Payslip', description: 'Missing', priority: 'high' } }] },
       { stop_reason: 'end_turn', content: [{ type: 'text', text: 'You have one open ticket. I prepared another for you to confirm.' }] },
     ]
+    delete process.env.ASSISTANT_PROVIDER; delete process.env.ASSISTANT_MODEL // loading the app can read .env again: check the Claude defaults
     engine.setChatClient({ messages: { create: async (p) => { calls.push(JSON.parse(JSON.stringify(p))); return script[calls.length - 1] } } })
     const r = await engine.runAssistant(maryCtx, { company: 'Alpha Co', name: 'Mary Banda' }, [{ role: 'user', content: 'what is the state of my tickets?' }])
     check(r.reply.startsWith('You have one open ticket') && r.proposals.length === 1 && r.proposals[0].priority === 'high' && r.toolsUsed.join() === 'get_my_helpdesk_tickets,propose_helpdesk_ticket', 'the loop runs the tools and returns the final answer and the proposal')

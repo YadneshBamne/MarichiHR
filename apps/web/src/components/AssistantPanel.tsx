@@ -8,7 +8,7 @@ import { Mark } from './brand/Logo'
 import { Md } from './ui/Markdown'
 
 type Proposal = { type: 'helpdesk_ticket'; categoryId: string; categoryName: string; subject: string; description: string; priority: string; sent?: string }
-type Msg = { role: 'user' | 'assistant'; content: string; proposals?: Proposal[] }
+type Msg = { role: 'user' | 'assistant'; content: string; proposals?: Proposal[]; rated?: 'up' | 'down' }
 const errText = (e: any) => e?.response?.data?.message || 'The assistant could not answer. Try again.'
 
 // The company's own assistant: a button that opens a chat. It only appears when the company's plan includes it.
@@ -36,6 +36,12 @@ export default function AssistantPanel() {
     const next = [...msgs, { role: 'user' as const, content: t }]
     setMsgs(next); setText(''); ask.mutate(next)
   }
+  // thumbs up or down on an answer: the question and the start of the answer are kept so the team can see what to improve
+  const rate = async (i: number, rating: 'up' | 'down') => {
+    const m = msgs[i]; const q = [...msgs.slice(0, i)].reverse().find((x) => x.role === 'user')?.content ?? ''
+    setMsgs((all) => all.map((x, k) => (k === i ? { ...x, rated: rating } : x)))
+    try { await api.post('/assistant/feedback', { rating, question: q.slice(0, 500), answer: m.content.slice(0, 1200) }) } catch { /* the thumbs are only a convenience */ }
+  }
   const sendTicket = useMutation({
     mutationFn: async (p: Proposal) => (await api.post('/helpdesk/tickets', { categoryId: p.categoryId, subject: p.subject, description: p.description, priority: p.priority })).data.data,
     onSuccess: (t, p) => { toast(`${t.number} sent to HR`); setMsgs((m) => m.map((x) => ({ ...x, proposals: x.proposals?.map((q) => (q === p ? { ...q, sent: t.number } : q)) }))) },
@@ -57,6 +63,11 @@ export default function AssistantPanel() {
             {msgs.map((m, i) => (
               <div key={i} style={{ justifySelf: m.role === 'user' ? 'end' : 'start', maxWidth: '88%' }}>
                 <div style={{ padding: '10px 14px', borderRadius: 20, background: m.role === 'user' ? 'var(--ink)' : '#f4f1e8', color: m.role === 'user' ? '#fff' : 'var(--ink)', ...(m.role === 'user' ? { whiteSpace: 'pre-wrap' } : {}) }}>{m.role === 'user' ? m.content : <Md text={m.content} size={14} />}</div>
+                {m.role === 'assistant' && !m.proposals?.length && i > 0 && (
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center', fontSize: 12, opacity: 0.75 }}>
+                    {m.rated ? <span>Thanks for the feedback</span> : <><span>Was this helpful?</span><button type="button" className="btn btn-ghost btn-sm" onClick={() => rate(i, 'up')} aria-label="Helpful">Yes</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => rate(i, 'down')} aria-label="Not helpful">No</button></>}
+                  </div>
+                )}
                 {m.proposals?.map((p, j) => (
                   <div key={j} style={{ marginTop: 8, padding: 14, borderRadius: 20, border: '1.5px solid var(--line-2)', display: 'grid', gap: 6 }}>
                     <strong>Ticket to HR · {p.categoryName}</strong>

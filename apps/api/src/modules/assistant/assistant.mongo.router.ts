@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import crypto from 'crypto'
+import mongoose from 'mongoose'
 import { authenticate } from '../../middleware/auth.middleware'
 import { requireFeature, tenantModules } from '../../middleware/module.middleware.mongo'
 import { validate } from '../../middleware/validate.middleware'
@@ -18,6 +20,19 @@ const PER_HOUR = 40
 
 assistantRouter.get('/status', asyncHandler(async (_req, res) => { res.json({ success: true, data: { configured: assistantConfigured() } }) }))
 
+// Thumbs up or down on an answer. Only the first part of the question and answer is kept, and only a System admin can read them (to see what to improve).
+const Feedback = z.object({ rating: z.enum(['up', 'down']), question: z.string().trim().max(500), answer: z.string().trim().max(1200), note: z.string().trim().max(300).optional() }).strict()
+assistantRouter.post('/feedback', validate(z.object({ body: Feedback })), asyncHandler(async (req, res) => {
+  const { tenantId, userId } = req.user!
+  await mongoose.connection.collection('assistant_feedback').insertOne({ _id: crypto.randomUUID() as any, tenantId, userId, ...req.body, createdAt: new Date() })
+  res.status(201).json({ success: true, data: { saved: true } })
+}))
+assistantRouter.get('/feedback', asyncHandler(async (req, res) => {
+  if (!req.user!.roleIds.includes('system_admin')) throw new AppError('Only a System admin can read the feedback', 403)
+  const rows: any[] = await mongoose.connection.collection('assistant_feedback').find({ tenantId: req.user!.tenantId } as any).sort({ createdAt: -1 }).limit(200).toArray()
+  const up = rows.filter((r) => r.rating === 'up').length
+  res.json({ success: true, data: { helpful: up, notHelpful: rows.length - up, items: rows.map((r) => ({ at: r.createdAt, rating: r.rating, question: r.question, answer: r.answer, note: r.note ?? null })) } })
+}))
 const Chat = z.object({ messages: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(2000) }).strict()).min(1).max(20) }).strict()
 assistantRouter.post('/chat', validate(z.object({ body: Chat })), asyncHandler(async (req, res) => {
   const { tenantId, userId, employeeId, roleIds } = req.user!

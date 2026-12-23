@@ -1,4 +1,6 @@
+import mongoose from 'mongoose'
 import { searchGuides, guideFor } from './assistant.guide'
+import { scopeOf, inAudience } from '../../shared/utils/audience'
 import type Anthropic from '@anthropic-ai/sdk'
 import { Employee, Payslip, PayrollCycle, HelpdeskTicket, HelpdeskCategory, TsWeek, TsProject, ConfirmationCase, OrgUnit } from '../../infrastructure/mongo/mongo'
 
@@ -16,7 +18,51 @@ const day = (d: any) => (d ? new Date(d).toISOString().slice(0, 10) : null)
 const nm = (e: any) => (e ? `${e.firstName} ${e.lastName}` : null)
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object' as const, properties, required, additionalProperties: false })
 
+const rawCol = (n: string) => mongoose.connection.collection(n)
+const words = (q: string) => [...new Set(q.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2))]
+
 const TOOLS: Tool[] = [
+  {
+    when: (c) => c.features.includes('leave'),
+    def: { name: 'get_my_leave_balances', description: 'The signed-in person\'s own leave balances by leave type: days credited, used, waiting for approval and still available. Never anyone else\'s.', input_schema: obj({}) },
+    run: async (c) => {
+      if (!c.employeeId) return { error: 'This login has no employee record.' }
+      const [rows, types]: any[] = await Promise.all([rawCol('leave_balances').find({ employeeId: c.employeeId } as any).toArray(), rawCol('leave_types').find({ tenantId: c.tenantId, active: { $ne: false } } as any).project({ name: 1 }).toArray()])
+      const nameOf = new Map(types.map((t: any) => [String(t._id), t.name]))
+      const out = rows.filter((r: any) => nameOf.has(String(r.leaveTypeId))).map((r: any) => ({ leaveType: nameOf.get(String(r.leaveTypeId)), creditedDays: r.balanceDays, usedDays: r.usedDays, waitingForApprovalDays: r.pendingDays, availableDays: Math.round((r.balanceDays - r.usedDays - r.pendingDays) * 100) / 100, asOf: day(r.asOfDate) }))
+      return out.length ? out : { note: 'No leave has been credited to this person yet.' }
+    },
+  },
+  {
+    when: (c) => c.features.includes('leave'),
+    def: { name: 'get_my_leave_requests', description: 'The signed-in person\'s own recent leave requests (newest first) with type, dates, days and status (pending, approved, rejected, cancelled).', input_schema: obj({ limit: { type: 'integer', description: 'How many, up to 10 (default 5).' } }) },
+    run: async (c, i) => {
+      if (!c.employeeId) return { error: 'This login has no employee record.' }
+      const [rows, types]: any[] = await Promise.all([rawCol('leave_requests').find({ employeeId: c.employeeId } as any).sort({ startDate: -1 }).limit(Math.min(Number(i?.limit) || 5, 10)).toArray(), rawCol('leave_types').find({ tenantId: c.tenantId } as any).project({ name: 1 }).toArray()])
+      const nameOf = new Map(types.map((t: any) => [String(t._id), t.name]))
+      return rows.map((r: any) => ({ leaveType: nameOf.get(String(r.leaveTypeId)) ?? 'Leave', from: day(r.startDate), to: day(r.endDate), days: r.totalDays, status: r.status, reason: r.reason ?? null }))
+    },
+  },
+  {
+    when: () => true,
+    def: { name: 'search_company_policies', description: 'Search this company\'s published policies (only those the person is meant to read) and return the matching text. Use it for questions about what the company rules or policies say, for example dress code, remote work, expenses limits, notice periods.', input_schema: obj({ question: { type: 'string', description: 'What the person wants to know, in plain words.' } }, ['question']) },
+    run: async (c, i) => {
+      const q = words(String(i.question ?? ''))
+      if (!q.length) return { error: 'Ask a question with some detail.' }
+      const scope = await scopeOf(c.tenantId, c.employeeId)
+      const pols: any[] = (await rawCol('policies').find({ tenantId: c.tenantId, active: { $ne: false } } as any).limit(300).toArray()).map((p: any) => ({ ...p, id: String(p._id) })).filter((p: any) => inAudience({ departmentIds: p.departmentIds ?? [], workLocationIds: p.workLocationIds ?? [], countries: p.countries ?? [] }, scope))
+      if (!pols.length) return { note: 'This company has no published policies for this person.' }
+      const vers: any[] = await rawCol('policy_versions').find({ policyId: { $in: pols.map((p: any) => p.id) }, status: 'published' } as any).toArray()
+      const scored = vers.map((v: any) => {
+        const p = pols.find((x: any) => x.id === v.policyId)!
+        const text = `${p.title} ${p.category} ${v.body}`.toLowerCase()
+        const score = q.reduce((a, w) => a + (p.title.toLowerCase().includes(w) ? 4 : 0) + Math.min((text.split(w).length - 1), 5), 0)
+        const at = Math.max(0, q.map((w) => String(v.body).toLowerCase().indexOf(w)).filter((n) => n >= 0).sort((a, b) => a - b)[0] ?? 0)
+        return { score, policy: p.title, category: p.category, version: v.version, link: `/policies/${p.id}`, text: String(v.body).slice(Math.max(0, at - 200), at + 1500) }
+      }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 3)
+      return scored.length ? scored.map(({ score: _s, ...r }) => r) : { note: 'No policy mentions that. Say so, and suggest asking HR through the Helpdesk.' }
+    },
+  },
   {
     when: () => true,
     def: { name: 'app_guide', description: 'How to do something in MarichiHR: where to click, the steps, and who can do it. Use it for EVERY how-do-I, where-is, who-can or what-is-this question about the app, before answering. Pass the person\'s question in plain words.', input_schema: obj({ question: { type: 'string', description: 'The how-to question, for example "run payroll" or "apply for leave".' } }, ['question']) },
