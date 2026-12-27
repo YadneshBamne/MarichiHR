@@ -32,7 +32,7 @@ const components: Components = {
     return <pre>{children}</pre>
   },
   table({ children }) {
-    return <div className="my-6 overflow-x-auto rounded-lg border"><table>{children}</table></div>
+    return <div className="table-scroll my-6 overflow-x-auto rounded-lg border"><table>{children}</table></div>
   },
   blockquote({ children }) {
     const first = (Array.isArray(children) ? children : [children]).find((c: any) => c && c.type === 'p') as any

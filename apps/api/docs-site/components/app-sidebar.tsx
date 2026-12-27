@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronRight, ExternalLink, Download } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
+import { Sidebar, useSidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar'
 import { Logo } from '@/components/docs/logo'
 
 export interface NavSection { slug: string; title: string; pages: { title: string; href: string }[] }
@@ -13,6 +13,8 @@ export interface NavSection { slug: string; title: string; pages: { title: strin
 // The left menu: one collapsible group per section; the group holding the current page is open.
 export function AppSidebar({ tree }: { tree: NavSection[] }) {
   const pathname = usePathname()
+  const { setOpenMobile } = useSidebar()
+  React.useEffect(() => { setOpenMobile(false) }, [pathname, setOpenMobile]) // on a phone the menu closes when a page is chosen
   const current = (href: string) => pathname === href || pathname === href.replace(/\/$/, '')
   return (
     <Sidebar>

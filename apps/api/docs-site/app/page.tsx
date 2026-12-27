@@ -17,15 +17,15 @@ const FACTS = [
 export default function Home() {
   const tree = navTree()
   return (
-    <div className="mx-auto max-w-6xl px-5 py-12 sm:px-8">
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-12">
       <section className="flex flex-col gap-6 pb-10">
         <div className="flex items-center gap-3"><Logo className="size-11" /><span className="font-display text-xl font-semibold">MarichiHR</span></div>
-        <h1 className="font-display text-5xl font-semibold leading-[1.05] tracking-tight text-balance sm:text-6xl">How MarichiHR is built, and how it works.</h1>
-        <p className="max-w-2xl text-lg text-muted-foreground">The complete technical documentation: the architecture, how data is kept apart and protected, every HR and payroll module, the integration API, and how the system is run. Written for architects, security reviewers, integration engineers and anyone who wants to know exactly what the product does.</p>
-        <div className="flex flex-wrap items-center gap-3">
+        <h1 className="font-display text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-6xl">How MarichiHR is built, and how it works.</h1>
+        <p className="max-w-2xl text-base text-muted-foreground sm:text-lg">The complete technical documentation: the architecture, how data is kept apart and protected, every HR and payroll module, the integration API, and how the system is run. Written for architects, security reviewers, integration engineers and anyone who wants to know exactly what the product does.</p>
+        <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <Link href="/start-here/introduction/" className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground transition hover:opacity-90">Start with the introduction <ArrowRight className="size-4" /></Link>
           <Link href="/architecture/overview/" className="inline-flex h-10 items-center gap-2 rounded-md border bg-card px-5 text-sm font-medium transition hover:bg-accent">Architecture overview</Link>
-          <SearchButton className="w-56" />
+          <SearchButton label className="w-full sm:w-56" />
         </div>
       </section>
 

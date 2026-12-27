@@ -9,7 +9,7 @@ import { CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, C
 interface Entry { title: string; section: string; href: string; text: string }
 
 // Search across every page and section heading. Opens with the button or Ctrl/Cmd+K. The index is a small file made at build time.
-export function SearchButton({ className = '' }: { className?: string }) {
+export function SearchButton({ className = '', label = false }: { className?: string; label?: boolean }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const [index, setIndex] = useState<Entry[] | null>(null)
@@ -46,7 +46,7 @@ export function SearchButton({ className = '' }: { className?: string }) {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className={`flex h-9 items-center gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground transition hover:bg-accent ${className}`} aria-label="Search the documentation">
-        <SearchIcon className="size-4" /><span className="hidden sm:inline">Search the docs</span><kbd className="ml-auto hidden rounded border bg-muted px-1.5 text-[10px] sm:inline">Ctrl K</kbd>
+        <SearchIcon className="size-4" /><span className={label ? '' : 'hidden sm:inline'}>Search the docs</span><kbd className="ml-auto hidden rounded border bg-muted px-1.5 text-[10px] sm:inline">Ctrl K</kbd>
       </button>
       <CommandDialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ('') }} shouldFilter={false}>
         <CommandInput placeholder="Search pages and sections…" value={q} onValueChange={setQ} />

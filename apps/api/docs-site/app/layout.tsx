@@ -25,12 +25,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
           <SidebarProvider>
             <AppSidebar tree={tree} />
-            <SidebarInset>
+            <SidebarInset className="min-w-0 overflow-x-clip">
               <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur">
                 <SidebarTrigger />
-                <div className="ml-auto flex items-center gap-2"><SearchButton className="w-full sm:w-64" /><ThemeToggle /></div>
+                <div className="flex flex-1 items-center justify-end gap-2"><SearchButton label className="min-w-0 flex-1 justify-start sm:w-64 sm:flex-none" /><ThemeToggle /></div>
               </header>
-              <main className="flex-1">{children}</main>
+              <div className="min-w-0 flex-1">{children}</div>
             </SidebarInset>
           </SidebarProvider>
         </ThemeProvider>

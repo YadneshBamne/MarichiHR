@@ -24,7 +24,11 @@ export function Mermaid({ chart }: { chart: string }) {
             : { background: '#ffffff', primaryColor: '#fdf3d3', primaryTextColor: '#252523', primaryBorderColor: '#d9a920', lineColor: '#6b675c', secondaryColor: '#f6f1e8', tertiaryColor: '#ffffff', textColor: '#252523' },
         })
         const { svg } = await mermaid.render(`m${id}${dark ? 'd' : 'l'}`, chart)
-        if (!cancelled && ref.current) { ref.current.innerHTML = svg; setFailed(false) }
+        if (!cancelled && ref.current) {
+          ref.current.innerHTML = svg; setFailed(false)
+          const el = ref.current.querySelector('svg')
+          if (el && window.innerWidth < 768) { const w = el.viewBox?.baseVal?.width || 0; if (w) { el.style.minWidth = `${Math.min(w, 680)}px`; el.style.maxWidth = 'none' } } // phone: keep the text readable and scroll sideways
+        }
       } catch {
         if (!cancelled) setFailed(true)
       }
@@ -33,5 +37,5 @@ export function Mermaid({ chart }: { chart: string }) {
   }, [chart, id, resolvedTheme])
 
   if (failed) return <pre className="not-prose overflow-x-auto rounded-lg border bg-muted p-4 text-sm"><code>{chart}</code></pre>
-  return <div ref={ref} className="my-6 flex justify-center overflow-x-auto rounded-xl border bg-card p-4 [&>svg]:h-auto [&>svg]:max-w-full" aria-label="Diagram" />
+  return <div ref={ref} className="my-6 flex overflow-x-auto rounded-xl border bg-card p-3 sm:p-4 [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full" aria-label="Diagram" />
 }

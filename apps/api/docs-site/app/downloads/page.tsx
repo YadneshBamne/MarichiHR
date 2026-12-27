@@ -11,7 +11,7 @@ const FILES = [
 
 export default function Downloads() {
   return (
-    <div className="mx-auto max-w-3xl px-5 py-12 sm:px-8">
+    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-8 sm:py-12">
       <h1 className="font-display text-4xl font-semibold tracking-tight">Downloads</h1>
       <p className="mt-3 text-lg text-muted-foreground">Files that go with the documentation.</p>
       <ul className="mt-8 space-y-3">

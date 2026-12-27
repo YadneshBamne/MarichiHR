@@ -25,11 +25,11 @@ export default async function DocPage({ params }: { params: Promise<{ section: s
   const sec = SECTIONS.find((s) => s.slug === section)!
   const minutes = Math.max(1, Math.round(doc.words / 200))
   return (
-    <div className="mx-auto flex w-full max-w-6xl gap-10 px-5 py-10 sm:px-8">
+    <div className="mx-auto flex w-full max-w-6xl gap-10 px-4 py-6 sm:px-8 sm:py-10">
       <article className="min-w-0 flex-1">
         <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><Link href="/" className="hover:text-foreground">Docs</Link><ChevronRight className="size-3.5" /><span>{sec.title}</span></div>
-        <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">{doc.title}</h1>
-        {doc.description && <p className="mt-3 text-lg text-muted-foreground">{doc.description}</p>}
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-balance sm:text-4xl">{doc.title}</h1>
+        {doc.description && <p className="mt-3 text-base text-muted-foreground sm:text-lg">{doc.description}</p>}
         <div className="mt-3 text-xs text-muted-foreground">{minutes} min read</div>
         <div className="mt-8"><Markdown source={doc.body} /></div>
         <nav className="mt-16 grid gap-3 border-t pt-6 sm:grid-cols-2" aria-label="Previous and next page">
