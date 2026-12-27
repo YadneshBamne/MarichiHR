@@ -124,6 +124,7 @@ export function createApp() {
   app.use(['/api/v1/automation/api-keys', '/api/v1/automation/webhooks', '/api/v1/automation/deliveries'], authenticate, requireFeature('api'))
   app.use('/api/v1/automation', automationRouter)
   app.use('/api/v1/docs', require('./modules/automation/docs.router').docsRouter) // the public guide to the integration API
+  app.use('/docs', require('./modules/docs/docs-site.router').docsSiteRouter()) // the documentation website (a static site built into the image)
   app.use('/api/v1/integration', integrationApiRouter)
   app.use('/api/v1/approvals', approvalsRouter)
   app.use('/api/v1/salary-revisions', authenticate, requireModule('payroll'), revisionsRouter)

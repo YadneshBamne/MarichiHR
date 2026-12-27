@@ -1,5 +1,7 @@
 **/node_modules
 **/dist
+apps/api/docs-site/out
+apps/api/docs-site/.next
 **/.env
 **/.env.*
 !**/.env.example

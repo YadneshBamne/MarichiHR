@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { BASE } from '@/lib/base'
 import { Search as SearchIcon, FileText } from 'lucide-react'
 import { CommandDialog, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command'
 
@@ -20,7 +21,7 @@ export function SearchButton({ className = '' }: { className?: string }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   useEffect(() => {
-    if (open && !index) fetch('/search-index.json').then((r) => r.json()).then(setIndex).catch(() => setIndex([]))
+    if (open && !index) fetch(`${BASE}/search-index.json`).then((r) => r.json()).then(setIndex).catch(() => setIndex([]))
   }, [open, index])
 
   const results = useMemo(() => {

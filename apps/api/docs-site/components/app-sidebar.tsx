@@ -64,8 +64,8 @@ export function AppSidebar({ tree }: { tree: NavSection[] }) {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter className="border-t text-xs">
-        <a className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/downloads/"><Download className="size-3.5" />Downloads</a>
-        <a className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="https://marichihrapi-production.up.railway.app/api/v1/docs" target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" />Live API guide</a>
+        <Link className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/downloads/"><Download className="size-3.5" />Downloads</Link>
+        <a className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/api/v1/docs" target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" />API guide (OpenAPI)</a>
       </SidebarFooter>
     </Sidebar>
   )

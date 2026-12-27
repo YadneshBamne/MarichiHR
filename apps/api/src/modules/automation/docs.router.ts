@@ -47,7 +47,7 @@ code{background:#f1ece0;padding:1px 6px;border-radius:6px;font-size:13px}.m{disp
 .get{background:#2e7d4f}.post{background:#2f6df6}.patch{background:#b9770e}.f{padding:3px 0}.t{color:#777;font-size:12.5px}.d{color:#555;font-size:13px;margin-left:2px}.r{padding:4px 0}
 .c{display:inline-block;min-width:34px;text-align:center;border-radius:6px;font-size:12px;padding:0 6px}.c2{background:#cfeed5}.c4{background:#fbe6a6}.ev{display:flex;flex-wrap:wrap;gap:6px}
 .top a{color:#2f6df6}@media(max-width:800px){.wrap{grid-template-columns:1fr}nav{position:static}}</style></head><body><div class="wrap"><nav><b>Calls</b>${nav}<a href="#webhooks"><b>Webhooks</b></a></nav><main>
-<h1>${esc(openapi.info.title)}</h1><div class="top">Version ${esc(openapi.info.version)} &middot; <a href="/api/v1/docs/openapi.json">Download the OpenAPI file</a> (for Postman or Swagger)</div>
+<h1>${esc(openapi.info.title)}</h1><div class="top">Version ${esc(openapi.info.version)} &middot; <a href="/api/v1/docs/openapi.json">Download the OpenAPI file</a> (for Postman or Swagger) &middot; <a href="/docs/">Full documentation</a></div>
 ${md(openapi.info.description)}<h2>Calls</h2>${body}
 <h2 id="webhooks">Webhooks</h2>${md('MarichiHR calls an address you give it when something happens. The body looks like `{ "id", "type", "createdAt", "data" }`.')}${md(openapi['x-webhook-signature'])}
 <div class="ev">${EVENTS.map((e) => `<code>${e}</code>`).join('')}</div></main></div></body></html>`

@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "node scripts/build-index.mjs && next dev -p 3100",
     "build": "node scripts/build-index.mjs && next build",
-    "start": "npx serve out -l 3100",
     "check": "node scripts/check-links.mjs"
   },
   "dependencies": {

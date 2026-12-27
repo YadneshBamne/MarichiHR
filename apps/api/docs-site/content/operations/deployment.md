@@ -130,3 +130,13 @@ Any host that runs a Docker image or Node 22 will do. The requirements are:
 - One API process: scaling out is possible (claims and the event pump are safe across servers) but untested at large scale; the in-memory caches then lag by up to a minute.
 - The fork-and-sync release step is manual, so a release is only as fast as the owner's sync.
 - The MongoDB production setup is not described by infrastructure-as-code in the repository; the Railway file is a record, not an enforced configuration.
+
+## The documentation site
+
+This documentation is part of the API service, not a separate site. The API serves it at `/docs` (for example `https://<api-host>/docs/`), next to the integration API guide at `/api/v1/docs`.
+
+- **Where the files live.** The pages are markdown files in `apps/api/docs-site/content`. The site around them is a Next.js project in the same folder, exported as plain static files.
+- **How it gets into production.** The API's Dockerfile builds the site during every deploy and keeps only the finished files in the image. Because the folder is inside `apps/api`, a change to a page triggers the same Railway rebuild as an API change.
+- **If the site fails to build.** The API still deploys. `/docs` then answers that the site has not been built, and the build log shows a warning.
+- **How it is served.** A small router (`src/modules/docs/docs-site.router.ts`) hands out the files. It adds a strict security policy (scripts and styles from this server only, no framing) and caches the build files for a long time and the pages for a few minutes. No sign-in is needed to read it.
+- **Working on it locally.** `npm run dev:docs` in `apps/api` runs the site on its own at `http://localhost:3100/docs`. `npm run build:docs` builds it so the API can serve it.

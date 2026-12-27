@@ -14,7 +14,7 @@ const outfit = Outfit({ subsets: ['latin'], variable: '--font-display' })
 export const metadata: Metadata = {
   title: { default: 'MarichiHR Documentation', template: '%s | MarichiHR Docs' },
   description: 'How MarichiHR is built and how it works: architecture, security, HR modules, payroll, integration, operations and reference.',
-  icons: { icon: '/icon.svg' },
+  icons: { icon: '/docs/icon.svg' },
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

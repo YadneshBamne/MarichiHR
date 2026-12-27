@@ -9,7 +9,7 @@ It is a separate project from the product: it has its own `package.json` and is 
 ```
 cd docs-site
 npm install
-npm run dev        # opens on http://localhost:3100 and reloads when a page changes
+npm run dev        # opens on http://localhost:3100/docs and reloads when a page changes
 ```
 
 ## Build and check
@@ -17,12 +17,18 @@ npm run dev        # opens on http://localhost:3100 and reloads when a page chan
 ```
 npm run check      # every page has a title, description and order; every internal link works
 npm run build      # writes the finished site to ./out (plain files)
-npm run start      # serves ./out on http://localhost:3100 to look at the result
 ```
 
-## Publish it
+## Where it is published
 
-The `out` folder can be served by any static host. On Vercel: create a project from the repository, set **Root Directory** to `docs-site`, leave the build command as `npm run build`, and set the output directory to `out`. Nothing else is needed: there are no environment variables and no server.
+The API serves the finished site at **/docs** (for example `https://<api-host>/docs/`), the same way it serves the API guide at `/api/v1/docs`. Nothing separate has to be hosted.
+
+- The API's Dockerfile builds this site during every deploy (`npm ci` and `npm run build` inside `apps/api/docs-site`) and keeps only the finished `out` folder in the image. If that step ever fails, the API still deploys and `/docs` says the site has not been built.
+- `src/modules/docs/docs-site.router.ts` hands out the files with a strict security policy and sensible caching.
+- Because the folder is inside `apps/api`, a change to a page rebuilds and redeploys the API on Railway like any other API change.
+- The site is built with `basePath: '/docs'`, so every address starts with /docs. Anything that is not a Next.js link (a plain `<a>`, a `fetch`) must add `BASE` from `lib/base.ts`.
+
+To see it the way the server serves it, build the site and start the API (`npm run dev:mongo` in `apps/api`), then open `http://localhost:4000/docs/`.
 
 ## How the pages are organised
 

@@ -16,7 +16,7 @@ for (const [s, f] of files) {
   if (/^#\s/m.test(content.replace(/```[\s\S]*?```/g, ''))) problems.push(`${s}/${f}: has an H1 heading (the title is shown by the site)`)
   for (const m of content.replace(/```[\s\S]*?```/g, '').matchAll(/\]\((\/[^)\s]*)\)/g)) {
     const url = m[1].split('#')[0].replace(/\/$/, '')
-    if (/^\/downloads\/./.test(url) || url === '' || extra.includes(url)) continue
+    if (/^\/downloads\/./.test(url) || url.startsWith('/api/') || url === '' || extra.includes(url)) continue
     if (!pages.has(url)) { problems.push(`${s}/${f}: broken link ${m[1]}`); continue }
     const frag = m[1].split('#')[1]
     if (frag && !anchors.get(url).has(frag)) problems.push(`${s}/${f}: no such section ${m[1]}`)

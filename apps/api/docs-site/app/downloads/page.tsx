@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Download } from 'lucide-react'
+import { BASE } from '@/lib/base'
 
 export const metadata: Metadata = { title: 'Downloads', description: 'Files to keep: the database diagram, the questionnaire answers and the OpenAPI file.' }
 
@@ -16,7 +17,7 @@ export default function Downloads() {
       <p className="mt-3 text-lg text-muted-foreground">Files that go with the documentation.</p>
       <ul className="mt-8 space-y-3">
         {FILES.map(([f, t, d]) => (
-          <li key={f}><a href={`/downloads/${f}`} className="flex items-start gap-4 rounded-xl border bg-card p-4 transition hover:border-primary/50"><Download className="mt-1 size-5 shrink-0" /><div><div className="font-medium">{t}</div><div className="text-sm text-muted-foreground">{d}</div><div className="mt-1 text-xs text-muted-foreground">{f}</div></div></a></li>
+          <li key={f}><a href={`${BASE}/downloads/${f}`} className="flex items-start gap-4 rounded-xl border bg-card p-4 transition hover:border-primary/50"><Download className="mt-1 size-5 shrink-0" /><div><div className="font-medium">{t}</div><div className="text-sm text-muted-foreground">{d}</div><div className="mt-1 text-xs text-muted-foreground">{f}</div></div></a></li>
         ))}
       </ul>
     </div>

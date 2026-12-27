@@ -5,6 +5,7 @@ import rehypeSlug from 'rehype-slug'
 import rehypeHighlight from 'rehype-highlight'
 import { Info, TriangleAlert, Hammer, Lightbulb } from 'lucide-react'
 import { Mermaid } from './mermaid'
+import { BASE } from '@/lib/base'
 
 // Turns a page's markdown into the page body: headings with anchors, tables, highlighted code, diagrams and callouts.
 const text = (n: any): string => (typeof n === 'string' ? n : Array.isArray(n) ? n.map(text).join('') : n?.props?.children ? text(n.props.children) : '')
@@ -17,9 +18,11 @@ const CALLOUTS: Record<string, { icon: typeof Info; cls: string }> = {
 }
 
 const components: Components = {
-  a({ href = '', children }) {
-    if (href.startsWith('/') && !/\.(pdf|json|png|zip)$/.test(href)) return <Link href={href.endsWith('/') || href.includes('#') || href.includes('?') ? href : `${href}/`}>{children}</Link>
+  a({ href: h = '', children }) {
+    let href = h
+    if (href.startsWith('/') && !href.startsWith('/api/') && !/\.(pdf|json|png|zip)$/.test(href)) return <Link href={href.endsWith('/') || href.includes('#') || href.includes('?') ? href : `${href}/`}>{children}</Link>
     const external = /^https?:/.test(href)
+    if (href.startsWith('/downloads/') ) href = BASE + href // a file in this site's public folder
     return <a href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{children}</a>
   },
   pre({ children }) {
