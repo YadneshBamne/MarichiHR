@@ -14,6 +14,7 @@ export interface Storage {
   signedUrl(key: string, seconds: number, downloadName?: string): Promise<string>
   remove(key: string): Promise<void>
   exists(key: string): Promise<boolean>
+  get(key: string): Promise<Buffer> // the stored bytes (used to restore backups)
 }
 
 function s3(): Storage {
@@ -31,6 +32,7 @@ function s3(): Storage {
     async put(Key, Body, ContentType) { await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentType })) },
     signedUrl: (Key, expiresIn, name) => getSignedUrl(client, new GetObjectCommand({ Bucket, Key, ...(name && { ResponseContentDisposition: `attachment; filename="${name.replace(/["\\\r\n]/g, '')}"` }) }), { expiresIn }),
     async remove(Key) { await client.send(new DeleteObjectCommand({ Bucket, Key })) },
+    async get(Key) { const r = await client.send(new GetObjectCommand({ Bucket, Key })); return Buffer.from(await r.Body!.transformToByteArray()) },
     async exists(Key) {
       try { await client.send(new HeadObjectCommand({ Bucket, Key })); return true } catch (e: any) { if (e?.$metadata?.httpStatusCode === 404 || e?.name === 'NotFound') return false; throw e }
     },
@@ -50,6 +52,7 @@ function cloud(): Storage {
     signedUrl: async (key, seconds, name) => cloudinary.utils.private_download_url(key, '', { ...opts, expires_at: Math.floor(Date.now() / 1000) + seconds, attachment: !!name }),
     async remove(key) { await cloudinary.uploader.destroy(key, opts) },
     async exists(key) { try { await cloudinary.api.resource(key, opts); return true } catch { return false } },
+    async get(key) { const r = await fetch(cloudinary.utils.private_download_url(key, '', { ...opts, expires_at: Math.floor(Date.now() / 1000) + 300 })); if (!r.ok) throw new Error(`Could not read ${key}`); return Buffer.from(await r.arrayBuffer()) },
   }
 }
 
@@ -63,6 +66,7 @@ function memory(): Storage {
     async signedUrl(key, _s, name) { if (!files.has(key)) throw new Error('No such file'); return `memory://${key}${name ? `?name=${encodeURIComponent(name)}` : ''}` },
     async remove(key) { files.delete(key) },
     async exists(key) { return files.has(key) },
+    async get(key) { const b = files.get(key); if (!b) throw new Error('No such file'); return b },
   }
 }
 

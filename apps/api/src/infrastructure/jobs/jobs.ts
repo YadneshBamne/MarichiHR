@@ -149,6 +149,16 @@ export const JOBS: Record<string, { pattern: string; description: string; run: (
     description: 'Helpdesk: tickets resolved for 7 days close by themselves; a ticket past its response target is flagged and HR is told once (MongoDB API)',
     run: async (t) => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/helpdesk/helpdesk.mongo.router').helpdeskMaintenance(t) : 0),
   },
+  'backup-nightly': {
+    pattern: '30 22 * * *',
+    description: 'Backup: the whole database is copied, compressed and encrypted into private storage every night, and the newest 14 days are kept (MongoDB API)',
+    run: async () => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/backup/backup.mongo').backupNightly() : 0),
+  },
+  'sandbox-reset': {
+    pattern: '0 21 * * *',
+    description: 'The test company: everything in it goes back to its saved copy every night, so nothing people tried there lasts (MongoDB API)',
+    run: async () => (process.env.DB_PROVIDER === 'mongo' ? require('../../modules/sandbox/sandbox.mongo').sandboxReset() : 0),
+  },
   'audit-seal': {
     pattern: '*/10 * * * *',
     description: 'Audit log: new entries are sealed into a hash chain so any later change or removal is detected; entries older than 7 years are removed (MongoDB API)',

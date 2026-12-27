@@ -190,7 +190,10 @@ export const whatsappTransport: Transport = {
 }
 
 // The email transport chosen by EMAIL_TRANSPORT (also used by mails that are not notifications: password reset, welcome)
-export const emailTransport = (): Transport => process.env.EMAIL_TRANSPORT === 'smtp' ? smtpTransport : process.env.EMAIL_TRANSPORT === 'mandrill' ? mandrillTransport : process.env.EMAIL_TRANSPORT === 'resend' ? resendTransport : logTransport
+const chosenTransport = (): Transport => process.env.EMAIL_TRANSPORT === 'smtp' ? smtpTransport : process.env.EMAIL_TRANSPORT === 'mandrill' ? mandrillTransport : process.env.EMAIL_TRANSPORT === 'resend' ? resendTransport : logTransport
+// Addresses that can never receive mail (made-up demo and test people): nothing is sent, so the mail provider never sees a bounce
+export const unreachableAddress = (email?: string | null) => !!email && /(@|\.)(example\.(com|org|net)|example|invalid|test|localhost)$/i.test(email.trim())
+export const emailTransport = (): Transport => { const t = chosenTransport(); return { name: t.name, async send(msg) { if (unreachableAddress(msg.to.email)) { console.log(`[notify:email] skipped made-up address ${msg.to.email}`); return } return t.send(msg) } } }
 
 export function transportsFor(): Record<string, Transport> {
   const channels = (process.env.NOTIFY_CHANNELS || 'email').split(',').map((c) => c.trim()).filter(Boolean)
@@ -313,6 +316,7 @@ export async function userIdOfEmployee(tenantId: string, employeeId?: string | n
 }
 
 if (require.main === module) {
+  console.assert(unreachableAddress('a@demo.example') && unreachableAddress('a@x.example.com') && unreachableAddress('a@host.invalid') && !unreachableAddress('a@gmail.com') && !unreachableAddress('a@examplehr.com'), 'made-up addresses are recognised')
   const m = renderEmail({ to: { name: 'Dan Zulu' }, subject: 'Leave <request> waiting', text: 'Open Approvals.', link: '/approvals' }, 'https://app.example.com/')
   console.assert(m.html.includes('href="https://app.example.com/approvals"') && m.text.includes('https://app.example.com/approvals'), 'the button and the text both carry the full link')
   console.assert(!m.html.includes('<request>') && m.html.includes('&lt;request&gt;'), 'message text is escaped in the html')

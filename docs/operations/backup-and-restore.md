@@ -70,3 +70,27 @@ paid: up to 30 days).
 
 Every quarter: restore last night's backup into a scratch database, run the API against it, and sign in, open a
 payslip, and open a document. Write down how long it took (that is the real RTO).
+
+## MongoDB version: our own nightly backup
+
+The MongoDB Atlas free plan has no backups, so the API makes its own (job `backup-nightly`, every night at 22:30 UTC).
+
+- **What:** every collection of the database, compressed and encrypted (AES-256-GCM), put in the private file storage under `backups/<date>/`, with a `manifest.json` that lists every file with its size and checksum. The newest 14 days are kept (`BACKUP_KEEP_DAYS` changes that).
+- **Key:** `BACKUP_ENCRYPTION_KEY`, else `BANK_ENCRYPTION_KEY`. Without the key a backup cannot be read. Keep a copy of it away from the server.
+- **Needs:** file storage set up (`S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `STORAGE_PROVIDER=s3`). Without it the job fails with a clear message in the job log.
+- **Check the last run:** the `job_runs` collection (`backup-nightly`) shows the last result, and the `backup_runs` collection lists the days kept.
+
+Commands (from `apps/api`, with `.env` loaded):
+
+```
+node -r dotenv/config -r ts-node/register/transpile-only scripts/restore-backup.ts --list
+node -r dotenv/config -r ts-node/register/transpile-only scripts/restore-backup.ts --check 2026-12-27
+node -r dotenv/config -r ts-node/register/transpile-only scripts/restore-backup.ts --restore 2026-12-27 --into marichihr_restored
+node -r dotenv/config -r ts-node/register/transpile-only scripts/restore-backup.ts --restore 2026-12-27 --into marichihr_restored --tenant <companyId>
+```
+
+`--check` reads and verifies every file and writes nothing. `--restore` refuses to write over the live database; restore into a new database, look at it, then switch `MONGODB_DB` to it or copy records back. `--tenant` restores one company only. Test a restore every quarter.
+
+## The test (sandbox) company
+
+`marichihr-sandbox` is a company for developers and testers to try the integration API. It holds made-up people, a paid payroll month and leave, with an API key. A job (`sandbox-reset`, 21:00 UTC every night) puts everything back to a saved copy, so nothing tried there lasts. It never sends email, WhatsApp, text or phone alerts. Set it up with `scripts/seed-sandbox.js`, then save the copy with `scripts/sandbox-snapshot.ts` (run the snapshot again after any change you want to keep).

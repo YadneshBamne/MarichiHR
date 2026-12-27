@@ -102,8 +102,10 @@ export async function getSettings(tenantId: string): Promise<{ s: NotifySettings
   if (!mongoOn()) return null
   const hit = cache.get(tenantId)
   if (hit && Date.now() - hit.at < 15000) return hit.v
-  const t: any = await tenants().findOne({ _id: tenantId } as any, { projection: { notifySettings: 1, timezone: 1, primaryCountry: 1, countryCodes: 1 } })
-  const v = { s: normalize(t?.notifySettings), tz: t?.timezone || 'UTC', country: t?.primaryCountry || t?.countryCodes?.[0] || null }
+  const t: any = await tenants().findOne({ _id: tenantId } as any, { projection: { notifySettings: 1, timezone: 1, primaryCountry: 1, countryCodes: 1, sandbox: 1 } })
+  const s0 = normalize(t?.notifySettings)
+  if (t?.sandbox) { s0.email.enabled = false; s0.whatsapp.enabled = false; s0.sms.enabled = false; s0.push.enabled = false } // the test company never contacts anyone outside
+  const v = { s: s0, tz: t?.timezone || 'UTC', country: t?.primaryCountry || t?.countryCodes?.[0] || null }
   cache.set(tenantId, { at: Date.now(), v })
   return v
 }
