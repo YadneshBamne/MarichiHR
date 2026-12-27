@@ -31,3 +31,5 @@ async function main() {
 }
 
 main().catch((err) => { console.error('Failed to start server:', err); process.exit(1) })
+
+// Deployed with the payment method, net-only rounding and per-kind email settings changes (2026-12-27).
