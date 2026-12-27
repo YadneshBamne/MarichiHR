@@ -10,7 +10,10 @@ if (!OUT) throw new Error('Set OUT to the file where logins are written (outside
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const pw = () => crypto.randomBytes(9).toString('base64url') + '-Sb7'
 async function call(method, path, token, body) {
-  const res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, ...(body && { body: JSON.stringify(body) }) })
+  let res
+  for (let i = 0; ; i++) { // a network hiccup is retried; the step after it must cope with the call having already worked
+    try { res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) }, ...(body && { body: JSON.stringify(body) }) }); break } catch (e) { if (i >= 2) throw new Error(`${method} ${path}: ${e.message} ${e.cause?.code || ''}`); await sleep(2000) }
+  }
   const text = await res.text(); let j; try { j = JSON.parse(text) } catch { j = { raw: text.slice(0, 200) } }
   return { status: res.status, data: j.data, msg: j.message }
 }

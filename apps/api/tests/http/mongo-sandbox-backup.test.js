@@ -101,7 +101,10 @@ async function call(method, path, token, body) {
     const oneEmps = await mongoose.connection.getClient().db(into2).collection('employees').countDocuments()
     check(oneEmps === before.employees && one.docs < rs.docs, `one company can be restored on its own (${oneEmps} people)`)
     // the encryption
-    const stored = await require('../../dist/infrastructure/storage/storage').storage().get(`backups/2026-12-20/employees.1.bin`)
+    const vaultDb = mongoose.connection.getClient().db(`${process.env.MONGODB_DB}_backups`)
+    const fileRow = await vaultDb.collection('files').findOne({ _id: 'backups/2026-12-20/employees.1.bin' })
+    check(!!fileRow, 'the backup is kept in a separate database next to the live one')
+    const stored = Buffer.from(fileRow.data.buffer ?? fileRow.data)
     check(!stored.toString('latin1').includes('Bupe') && !stored.toString('latin1').includes('firstName'), 'the stored file is unreadable without the key')
     const oldKey = process.env.BACKUP_ENCRYPTION_KEY, bank = process.env.BANK_ENCRYPTION_KEY
     process.env.BACKUP_ENCRYPTION_KEY = 'a different key'
@@ -112,10 +115,10 @@ async function call(method, path, token, body) {
     await runBackup(new Date('2026-12-21T22:30:00Z')); await runBackup(new Date('2026-12-22T22:30:00Z'))
     const left = (await listBackups()).map((b) => b.date)
     check(left.length === 2 && !left.includes('2026-12-20'), `only the newest 2 days are kept (${left.join(', ')})`)
-    let gone = false; try { await require('../../dist/infrastructure/storage/storage').storage().get('backups/2026-12-20/manifest.json') } catch { gone = true }
+    const gone = !(await vaultDb.collection('files').findOne({ _id: 'backups/2026-12-20/manifest.json' })) && (await vaultDb.collection('files').countDocuments({ _id: /^backups\/2026-12-20\// })) === 0
     check(gone, 'the old day files are removed from storage')
     await mongoose.connection.getClient().db(into).dropDatabase(); await mongoose.connection.getClient().db(into2).dropDatabase()
-    await db.collection('backup_runs').deleteMany({})
+    await vaultDb.dropDatabase()
     void bank, void seal, void unseal
   } catch (e) { failed++; console.log('✗ crashed:', e) } finally {
     await mongoose.disconnect()
