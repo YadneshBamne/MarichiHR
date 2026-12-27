@@ -32,6 +32,8 @@ export interface Journal {
   splitBy: 'none' | 'department' | 'entity'; lines: JournalLine[]; totals: { debit: number; credit: number }; source: { system: 'MarichiHR'; payrollCycleId: string; payslips: number }
 }
 
+// The most the rounding of one payslip can account for (one whole currency unit). A bigger gap is a real fault and stops the export.
+export const ROUNDING_PER_PAYSLIP_CENTS = 100
 const cents = (n: number) => Math.round(Number(n) * 100)
 const fromCents = (c: number) => Math.round(c) / 100
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
@@ -61,11 +63,11 @@ export async function buildJournal(tenantId: string, cycleId: string): Promise<J
   const period = ymd(cycle.payPeriodStart).slice(0, 7)
 
   // Sums per dimension, in cents
-  const groups = new Map<string | null, { gross: number; net: number; tax: number; employer: number; reimb: number; ded: Map<string, { name: string; c: number }> }>()
+  const groups = new Map<string | null, { n: number; gross: number; net: number; tax: number; employer: number; reimb: number; ded: Map<string, { name: string; c: number }> }>()
   for (const p of slips) {
     const key = dim(p)
-    const g = groups.get(key) ?? { gross: 0, net: 0, tax: 0, employer: 0, reimb: 0, ded: new Map() }
-    g.gross += cents(p.grossEarnings); g.net += cents(p.netPay)
+    const g = groups.get(key) ?? { n: 0, gross: 0, net: 0, tax: 0, employer: 0, reimb: 0, ded: new Map() }
+    g.n++; g.gross += cents(p.grossEarnings); g.net += cents(p.netPay)
     for (const l of p.lines) {
       if (l.category === 'TAX') g.tax += cents(l.amount)
       else if (l.category === 'EMP_CONTRIB') g.employer += cents(l.amount)
@@ -87,6 +89,11 @@ export async function buildJournal(tenantId: string, cycleId: string): Promise<J
     add('TAX_PAYABLE', acc('TAX_PAYABLE'), `PAYE withheld ${period}${sfx}`, 0, g.tax, d)
     for (const [code, x] of g.ded) add(`DEDUCTION:${code}`, dedAcc(code), `${x.name} (${code}) ${period}${sfx}`, 0, x.c, d)
     add('EMPLOYER_CONTRIB_PAYABLE', acc('EMPLOYER_CONTRIB_PAYABLE'), `Employer contributions payable ${period}${sfx}`, 0, g.employer, d)
+    // Rounding the net pay to a whole amount (or every payslip line) leaves a few cents between what is owed and what is paid. That is real money the
+    // company pays or keeps, so it goes on the salary expense account as its own line. A gap far bigger than rounding could explain is still refused.
+    const mine = lines.filter((l) => l.dimension === d)
+    const gap = mine.reduce((t, l) => t + cents(l.debit) - cents(l.credit), 0)
+    if (gap !== 0 && Math.abs(gap) <= g.n * ROUNDING_PER_PAYSLIP_CENTS) add('SALARY_EXPENSE', acc('SALARY_EXPENSE'), `Rounding of net pay ${period}${sfx}`, gap < 0 ? -gap : 0, gap > 0 ? gap : 0, d)
   }
   const debit = fromCents(lines.reduce((t, l) => t + cents(l.debit), 0)), credit = fromCents(lines.reduce((t, l) => t + cents(l.credit), 0))
   if (Math.abs(debit - credit) > 0.01) throw new AppError(`The journal does not balance (debits ${debit.toFixed(2)}, credits ${credit.toFixed(2)}); no file produced`, 409)

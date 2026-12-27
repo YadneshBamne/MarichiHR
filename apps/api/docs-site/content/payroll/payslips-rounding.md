@@ -77,7 +77,7 @@ A person on a monthly wage of 9,876.00 with the Zambia starter structure:
 
 In "whole numbers" mode each rule reads the already-rounded totals before it (the 1% of basic is worked out on 5,926), so small differences can build up along the chain. In "net only" mode the lines are exact and the single rounding at the end is easy to explain. Reimbursements are included in the net before it is rounded.
 
-> **Important:** Two things to know before choosing "net pay only". On the payslip, net pay can differ from "gross minus deductions" by up to half a unit (that is the point of the mode). And the accounting journal and the older GL file are refused if debits and credits differ by more than one cent, so a run whose net pay was rounded on its own can in principle fail that check. This combination is not covered by an automated test; if you use that mode and export a journal, check the first export (see [Accounting export](/payroll/accounting-export)).
+> **Note:** On the payslip, net pay can differ from "gross minus deductions" by up to half a unit (that is the point of "net pay only"). The accounting journal and the GL file show that difference as their own **"Rounding of net pay"** line on the salary expense account, so they still balance. See [Accounting export](/payroll/accounting-export).
 
 ## Salary revisions and arrears
 

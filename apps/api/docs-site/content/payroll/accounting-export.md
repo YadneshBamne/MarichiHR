@@ -46,11 +46,13 @@ For every payslip in the run the amounts are summed in integer cents (so totals 
 | Each deduction | Credit | Sum of that `DED` code |
 | Employer contributions payable | Credit | Sum of `EMP_CONTRIB` lines |
 
-These balance by construction: net pay is gross, minus deductions, minus tax, plus reimbursements, and the employer's contribution appears once on each side. The service still **checks** the totals; if debits and credits differ by more than one cent, the request is refused with `409` and no file is produced. Lines with no amount are left out.
+These balance by construction when nothing is rounded: net pay is gross, minus deductions, minus tax, plus reimbursements, and the employer's contribution appears once on each side. The service **checks** the totals; if debits and credits still differ by more than one cent, the request is refused with `409` and no file is produced. Lines with no amount are left out.
+
+When the company rounds pay (see [Payslips and rounding](/payroll/payslips-rounding)), the amounts owed and the amounts paid can differ by a few cents. That difference is not hidden and not an error: it is added as its own line, **"Rounding of net pay"**, on the **salary expense** account (a debit when the company pays a little more than the payslips add up to, a credit when it pays a little less). With a split by department or legal entity, each part gets its own rounding line, so each part balances. A gap bigger than rounding could explain (more than one whole currency unit per payslip) is **not** absorbed: it still stops the export, because it points to a real fault.
 
 The journal reference is `PAYROLL-<yyyy-mm>-<first 8 characters of the run id>` (with `-OFFCYCLE` for off-cycle runs). It is stable for a run, so use it to avoid importing the same journal twice. The journal date is the last day of the pay period.
 
-> **Important:** The balance check is exact. If the company rounds **net pay only** (see [Payslips and rounding](/payroll/payslips-rounding)), net pay can differ from gross minus deductions by up to half a unit and the check can refuse the run. That combination is not covered by an automated test. The other two rounding modes are consistent.
+> **Note:** The rounding line is covered by an automated test for all three rounding modes (net pay only, whole numbers, cents). The older GL file (`gl-export`) gets the same line.
 
 ## The standard journal (JSON)
 
