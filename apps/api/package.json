@@ -15,7 +15,8 @@
     "dev:mongo": "nodemon --watch src --ext ts,json --exec \"ts-node --transpile-only src/server.mongo.ts\"",
     "start:mongo": "node dist/server.mongo.js",
     "build:docs": "cd docs-site && npm ci && npm run build",
-    "dev:docs": "cd docs-site && npm run dev"
+    "dev:docs": "cd docs-site && npm run dev",
+    "openapi": "ts-node --transpile-only scripts/dump-openapi.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.12.0",

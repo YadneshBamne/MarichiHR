@@ -4,3 +4,4 @@ out
 public/search-index.json
 *.tsbuildinfo
 .env*
+content/integration/api-reference.md

@@ -92,7 +92,7 @@ A separate test company exists for integration developers. It has made-up people
 Here is what is true today, stated plainly.
 
 - **Only version 1 exists.** Every path starts with `/api/v1`. There is no v2 and no deprecation policy has been exercised yet.
-- **The integration API has a published description** in OpenAPI 3.1 at `/api/v1/docs/openapi.json`, with a readable page at `/api/v1/docs`. The description and the code are checked against each other by a self-check that fails when a route is missing from the guide.
+- **The integration API has a published description** in OpenAPI 3.1 at `/api/v1/docs/openapi.json`, and a field-by-field [API reference](/integration/api-reference) in this documentation, generated from that file. (The old address `/api/v1/docs` forwards to the reference.) A self-check fails when a route is missing from the description.
 - **Our intention** is that v1 stays compatible: new optional fields, new events and new optional parameters may appear, and existing ones will not change meaning. Write your client to ignore fields it does not know. That is our intention, not a contractual guarantee, because the product is young and no one has yet tested a breaking-change process.
 - **The rest of the API is not the integration API.** The web app uses many more endpoints under `/api/v1`. Those are for the app, authenticated with a person's login, and they can change when the app changes. Build integrations on the key-based `/api/v1/integration` calls, webhooks and the other mechanisms on this page.
 - **Event names are stable identifiers.** The list of 24 events is the same list used by automation rules. Adding events is safe. Renaming one would be a breaking change and would be announced.

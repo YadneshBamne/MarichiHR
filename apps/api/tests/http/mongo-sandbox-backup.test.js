@@ -20,9 +20,8 @@ async function call(method, path, token, body) {
   try {
     require('../../dist/mongo-mode')
     // ── A. the guide
-    const page = await call('GET', '/api/v1/docs')
-    check(page.status === 200 && /html/.test(page.type) && page.text.includes('MarichiHR Integration API') && page.text.includes('listEmployees') && page.text.includes('leave.request.approved'), 'the guide page opens without a key and lists the calls and events')
-    check(!/<script/i.test(page.text), 'the guide page runs no script')
+    const fwd = await fetch(API + '/api/v1/docs', { redirect: 'manual' })
+    check(fwd.status === 301 && fwd.headers.get('location') === '/docs/integration/api-reference/', `the old guide address forwards into the documentation site (${fwd.status} ${fwd.headers.get('location')})`)
     const spec = await call('GET', '/api/v1/docs/openapi.json')
     check(spec.status === 200 && spec.body.openapi === '3.1.0' && Object.keys(spec.body.paths).length >= 6 && Object.keys(spec.body.webhooks).length === 24, 'the OpenAPI file is served')
 

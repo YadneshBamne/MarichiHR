@@ -4,9 +4,9 @@
   "private": true,
   "description": "The MarichiHR documentation site (static, built with Next.js)",
   "scripts": {
-    "dev": "node scripts/build-index.mjs && next dev -p 3100",
-    "build": "node scripts/build-index.mjs && next build",
-    "check": "node scripts/check-links.mjs"
+    "dev": "node scripts/build-api-reference.mjs && node scripts/build-index.mjs && next dev -p 3100",
+    "build": "node scripts/build-api-reference.mjs && node scripts/build-index.mjs && next build",
+    "check": "node scripts/build-api-reference.mjs && node scripts/check-links.mjs"
   },
   "dependencies": {
     "@radix-ui/react-collapsible": "1.1.2",

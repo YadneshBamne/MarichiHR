@@ -65,7 +65,7 @@ export function AppSidebar({ tree }: { tree: NavSection[] }) {
       </SidebarContent>
       <SidebarFooter className="border-t text-xs">
         <Link className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/downloads/"><Download className="size-3.5" />Downloads</Link>
-        <a className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/api/v1/docs" target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" />API guide (OpenAPI)</a>
+        <a className="flex items-center gap-2 rounded px-2 py-1 text-muted-foreground hover:text-foreground" href="/api/v1/docs/openapi.json" target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" />OpenAPI file</a>
       </SidebarFooter>
     </Sidebar>
   )

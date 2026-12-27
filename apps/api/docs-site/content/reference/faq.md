@@ -55,7 +55,7 @@ Yes, through OpenID Connect, per company. Any provider that speaks it works. SAM
 ## Integration
 
 ### Is there an API, and is it documented?
-Yes. The key-based integration API has eight calls and a published guide at `/api/v1/docs`, with an OpenAPI file at `/api/v1/docs/openapi.json`. See [REST API](/integration/rest-api).
+Yes. The key-based integration API has eight calls and a published [API reference](/integration/api-reference) in this documentation, with an OpenAPI file at `/api/v1/docs/openapi.json`. See [REST API](/integration/rest-api).
 
 ### Does it support GraphQL or gRPC?
 No. REST only.

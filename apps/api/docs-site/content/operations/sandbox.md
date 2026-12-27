@@ -10,7 +10,7 @@ order: 4
 
 Integration engineers working for a customer (or for a partner system) need somewhere to make real calls: add a person, change a record, post a clock-in, read leave, receive a webhook. Doing that in a live company would create real employees and real notifications. The sandbox gives them a safe copy of the same system, with the same code, the same database and the same API, so what works there works in production.
 
-The API guide (a readable page at `/api/v1/docs` and an OpenAPI file at `/api/v1/docs/openapi.json`) tells readers to create a key in the sandbox first.
+The [API reference](/integration/api-reference) tells readers to create a key in the sandbox first. The OpenAPI file is at `/api/v1/docs/openapi.json`.
 
 ## What the sandbox holds
 

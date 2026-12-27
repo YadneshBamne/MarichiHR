@@ -140,5 +140,7 @@ if (require.main === module) {
   const real = [...src.matchAll(/integrationApiRouter\.(get|post|patch|put|delete)\('([^']+)'/g)].map((m) => `${m[1]} ${m[2].replace(/:(\w+)/g, '{$1}')}`)
   console.assert(real.length === ROUTES.length && real.every((r) => ROUTES.includes(r)), `router and guide agree (${real.join(', ')})`)
   console.assert(Object.keys(openapi.webhooks).length === EVENTS.length && openapi.openapi === '3.1.0', 'webhooks listed')
+  const copy = path.join(__dirname, '../../../docs-site/public/downloads/marichihr-integration-openapi.json')
+  console.assert(!fs.existsSync(copy) || JSON.stringify(JSON.parse(fs.readFileSync(copy, 'utf8'))) === JSON.stringify(openapi), 'the OpenAPI copy in the docs site is out of date: run npm run openapi')
   console.log('openapi ok')
 }

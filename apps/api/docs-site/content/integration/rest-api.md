@@ -12,7 +12,7 @@ The guide is built on the server from the same description the code is checked a
 
 | What | Address |
 |---|---|
-| Readable guide | `/api/v1/docs` |
+| Field-by-field reference | [API reference](/integration/api-reference) (also reached from `/api/v1/docs`) |
 | OpenAPI 3.1 file (for Postman, Swagger, code generators) | `/api/v1/docs/openapi.json` |
 | Base address of the calls | `/api/v1/integration` |
 
