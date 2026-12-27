@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+}
+
+/* MarichiHR colours: warm paper, honey accent, charcoal ink (the same tokens as the product) */
+@layer base {
+  :root {
+    --background: 40 37% 94%;
+    --foreground: 60 3% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 60 3% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 60 3% 14%;
+    --primary: 60 3% 14%;
+    --primary-foreground: 40 37% 94%;
+    --secondary: 40 30% 90%;
+    --secondary-foreground: 60 3% 14%;
+    --muted: 40 27% 90%;
+    --muted-foreground: 40 7% 38%;
+    --accent: 43 92% 90%;
+    --accent-foreground: 60 3% 14%;
+    --destructive: 0 72% 50%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 40 20% 84%;
+    --input: 40 20% 84%;
+    --ring: 43 91% 56%;
+    --radius: 0.75rem;
+    --sidebar-background: 40 33% 97%;
+    --sidebar-foreground: 60 3% 20%;
+    --sidebar-primary: 60 3% 14%;
+    --sidebar-primary-foreground: 40 37% 94%;
+    --sidebar-accent: 43 92% 90%;
+    --sidebar-accent-foreground: 60 3% 14%;
+    --sidebar-border: 40 20% 86%;
+    --sidebar-ring: 43 91% 56%;
+  }
+  .dark {
+    --background: 60 4% 9%;
+    --foreground: 40 25% 92%;
+    --card: 60 4% 12%;
+    --card-foreground: 40 25% 92%;
+    --popover: 60 4% 12%;
+    --popover-foreground: 40 25% 92%;
+    --primary: 43 91% 61%;
+    --primary-foreground: 60 4% 9%;
+    --secondary: 60 3% 16%;
+    --secondary-foreground: 40 25% 92%;
+    --muted: 60 3% 16%;
+    --muted-foreground: 40 8% 64%;
+    --accent: 43 40% 20%;
+    --accent-foreground: 40 25% 92%;
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 60 3% 20%;
+    --input: 60 3% 20%;
+    --ring: 43 91% 61%;
+    --sidebar-background: 60 4% 11%;
+    --sidebar-foreground: 40 20% 86%;
+    --sidebar-primary: 43 91% 61%;
+    --sidebar-primary-foreground: 60 4% 9%;
+    --sidebar-accent: 43 40% 20%;
+    --sidebar-accent-foreground: 40 25% 92%;
+    --sidebar-border: 60 3% 18%;
+    --sidebar-ring: 43 91% 61%;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { @apply bg-background text-foreground; }
+}
+
+/* The page body: headings, paragraphs, lists, code, tables */
+.prose-docs { font-size: 1rem; line-height: 1.75; color: hsl(var(--foreground)); }
+.prose-docs > :first-child { margin-top: 0; }
+.prose-docs h2 { font-family: var(--font-display), sans-serif; font-size: 1.65rem; font-weight: 600; letter-spacing: -0.01em; margin: 2.75rem 0 0.9rem; padding-bottom: 0.4rem; border-bottom: 2px solid hsl(var(--ring) / 0.55); }
+.prose-docs h3 { font-family: var(--font-display), sans-serif; font-size: 1.25rem; font-weight: 600; margin: 2rem 0 0.6rem; }
+.prose-docs h4 { font-size: 1.05rem; font-weight: 600; margin: 1.5rem 0 0.4rem; }
+.prose-docs p { margin: 0.95rem 0; }
+.prose-docs ul, .prose-docs ol { margin: 0.95rem 0; padding-left: 1.5rem; }
+.prose-docs ul { list-style: disc; } .prose-docs ol { list-style: decimal; }
+.prose-docs li { margin: 0.35rem 0; } .prose-docs li > p { margin: 0.3rem 0; }
+.prose-docs a { color: hsl(var(--foreground)); text-decoration: underline; text-decoration-color: hsl(var(--ring)); text-decoration-thickness: 2px; text-underline-offset: 3px; font-weight: 500; }
+.prose-docs a:hover { background: hsl(var(--accent)); }
+.prose-docs strong { font-weight: 600; }
+.prose-docs hr { margin: 2.5rem 0; border-color: hsl(var(--border)); }
+.prose-docs blockquote { margin: 1.4rem 0; padding: 0.2rem 1rem; border-left: 4px solid hsl(var(--border)); color: hsl(var(--muted-foreground)); }
+.prose-docs :not(pre) > code { background: hsl(var(--muted)); border: 1px solid hsl(var(--border)); border-radius: 6px; padding: 0.1rem 0.35rem; font-size: 0.86em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-word; }
+.prose-docs pre { margin: 1.4rem 0; padding: 1rem 1.1rem; overflow-x: auto; border-radius: 12px; border: 1px solid hsl(var(--border)); background: hsl(60 4% 11%); color: #ece7da; font-size: 0.86rem; line-height: 1.6; }
+.dark .prose-docs pre { background: hsl(60 4% 7%); }
+.prose-docs pre code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: none; border: 0; padding: 0; }
+.prose-docs table { width: 100%; border-collapse: collapse; font-size: 0.92rem; line-height: 1.55; }
+.prose-docs th { text-align: left; font-weight: 600; background: hsl(var(--muted)); padding: 0.55rem 0.8rem; border-bottom: 1px solid hsl(var(--border)); white-space: nowrap; }
+.prose-docs td { padding: 0.55rem 0.8rem; border-bottom: 1px solid hsl(var(--border)); vertical-align: top; }
+.prose-docs tr:last-child td { border-bottom: 0; }
+.prose-docs .callout > :first-child { margin-top: 0; } .prose-docs .callout > :last-child { margin-bottom: 0; } .prose-docs .callout p { margin: 0.4rem 0; }
+.prose-docs h2 > a, .prose-docs h3 > a { text-decoration: none; }
+
+/* code colours (highlight.js classes), tuned for the dark code box */
+.hljs-comment, .hljs-quote { color: #8c8778; font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-doctag { color: #f6c343; }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-meta .hljs-string { color: #a5d6a7; }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable, .hljs-template-variable, .hljs-link { color: #f4a261; }
+.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class, .hljs-type, .hljs-class .hljs-title { color: #8ecae6; }
+.hljs-deletion { color: #ef8a8a; } .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 700; }
