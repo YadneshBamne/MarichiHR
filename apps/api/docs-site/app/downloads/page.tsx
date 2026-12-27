@@ -2,11 +2,10 @@ import type { Metadata } from 'next'
 import { Download } from 'lucide-react'
 import { BASE } from '@/lib/base'
 
-export const metadata: Metadata = { title: 'Downloads', description: 'Files to keep: the database diagram, the questionnaire answers and the OpenAPI file.' }
+export const metadata: Metadata = { title: 'Downloads', description: 'Files to keep: the database diagram and the OpenAPI file.' }
 
 const FILES = [
   ['MarichiHR-Database-Diagram.pdf', 'Database diagram', 'Every table in 11 area diagrams, with the newer collections and an appendix of all columns. PDF.'],
-  ['MarichiHR-Technical-Questions-Plain.pdf', 'Technical questionnaire: plain answers', 'The 65 technical questions answered Yes or No in plain words. PDF.'],
   ['marichihr-integration-openapi.json', 'Integration API: OpenAPI file', 'For Postman, Swagger and code generators. The live version is at /api/v1/docs/openapi.json on the API server.'],
 ]
 
