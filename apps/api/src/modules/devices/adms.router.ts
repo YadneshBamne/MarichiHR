@@ -6,6 +6,7 @@ import { Employee } from '../../infrastructure/mongo/mongo'
 import { tenantHasFeature, tenantModules } from '../../middleware/module.middleware'
 import { getTenantTimezone, zonedTimeToUtc } from '../../shared/utils/businessDate'
 import { attendanceService } from '../attendance/attendance.service'
+import { deviceLimits } from './device-limits'
 
 // Biometric terminals (ZKTeco and the makes built on it: eSSL, Realtime, Matrix, and others) speak the "ADMS" push protocol: the terminal
 // calls US (so it needs no fixed address at the office), says who it is by serial number, and posts its punches as tab-separated text.
@@ -14,6 +15,7 @@ import { attendanceService } from '../attendance/attendance.service'
 // company has registered are accepted, and many terminals cannot use https (see DEVICE_PUSH_HOST/PORT in the devices setup screen).
 // The text formats below follow the community implementations of the protocol, not an official document: check them against the first real terminal.
 export const admsRouter = Router()
+admsRouter.use(deviceLimits('adms'))
 admsRouter.use(express.text({ type: () => true, limit: '1mb' }))
 
 const col = (n: string) => mongoose.connection.collection(n)

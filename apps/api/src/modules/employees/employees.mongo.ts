@@ -414,6 +414,7 @@ export const employeeService = {
     const archived: any = await Employee.findOneAndUpdate({ _id: id, tenantId }, { $set: { active: false, archivedAt: new Date(), archivedBy, archiveReason: reason, employmentStatus: 'terminated', exitDate: lastDay, exitReason: reason } }, { returnDocument: 'after' }).lean()
     await RefreshToken.updateMany({ userId: employee.userId, revokedAt: null }, { revokedAt: new Date() })
     await User.updateOne({ _id: employee.userId }, { $set: { active: false } })
+    if (employee.userId) await revokeUserAccess(employee.userId) // the access token they already hold stops working now, not in 15 minutes
     await audit({ tenantId, userId: archivedBy, action: 'EMPLOYEE_ARCHIVED', entityType: 'employee', entityId: id, newValue: { reason, lastWorkingDay: lastDay?.toISOString().slice(0, 10), reportsMovedTo: reports.length ? opts.newManagerId : null, reportsMoved: reports.length } })
     await DomainEvent.create(event(tenantId, 'employee.archived', { employeeId: id, archivedBy, reason }))
     return toSafeEmployee(ser(archived))

@@ -123,4 +123,4 @@ Three layers keep secrets out of the log:
 
 - It does not log every read of data. Reads are recorded only where they are sensitive (document downloads, viewing a GPS trail).
 - It does not stream to an external system (SIEM) or keep a copy outside the database.
-- HR business partners see the audit log of the whole company, not only their departments.
+- HR business partners (HR admins limited to some departments) see only the entries about people in their departments. They do not see company settings, pay, other departments, or the seal check. Company-wide readers (System admins, Compliance officers, and HR admins with no departments set) see everything.

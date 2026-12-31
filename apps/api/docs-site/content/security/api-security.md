@@ -56,7 +56,7 @@ Limits are implemented per feature with Redis counters (there is no global throt
 | Careers applications | 5 per address, 3 per email (24 h), 60 per company | 1 hour unless stated |
 | AI assistant | 40 messages per user | 1 hour |
 
-**Client address.** Limits use the visitor's address (`clientIp()`): the configured number of proxy hops (`TRUST_PROXY`, default 1 in production) decides which forwarded address is believed. In production the code also honours `CF-Connecting-IP`, which is correct behind Cloudflare. Where no Cloudflare sits in front of the API, that header is client-controlled, so address-based limits can be sidestepped by an attacker who sets it; the per-email and per-account limits (which do not depend on the address) remain effective.
+**Client address.** Limits use the visitor's address (`clientIp()`): the configured number of proxy hops (`TRUST_PROXY`, default 1 in production) decides which forwarded address is believed, and a visitor cannot fake it. The header `CF-Connecting-IP` is believed **only** when the host sets `TRUST_CF_CONNECTING_IP=true`, which is correct only behind Cloudflare. Anywhere else that header is client-controlled, so ignoring it by default keeps an attacker from picking a new address for every request. The per-email and per-account limits do not depend on the address at all.
 
 **Redis dependence.** Redis also carries the one-time codes for single sign-on hand-off and the background job queue. The limits use a helper, `soft()` (`infrastructure/cache/redis.ts`), which gives Redis 1.5 seconds and, if it does not answer, carries on without the limit. This is a deliberate **fail-open** choice: a Redis outage should not stop people signing in or applying for leave. The trade-off is that during an outage the limits are not enforced. The API needs `REDIS_URL` at start-up, so a missing setting is caught at deployment.
 
@@ -138,7 +138,9 @@ What is enforced:
 - Punches are de-duplicated (a resend is a no-op; a tap within 60 seconds of the last is a duplicate) and old or future punches are ignored or rejected. Each punch carries a status HR can review.
 - Hikvision terminals must also present a token derived from the serial and a server secret (compared in constant time).
 
-What is **not** protected: anyone who learns a registered serial number can send punches for that terminal. There is no per-device rate limit on these routes, and many terminals can speak only plain HTTP, which means those punches may cross the network unencrypted unless a TCP proxy or similar is placed in front. Treat terminal punches as lower-trust than app clock-ins and review the "unknown" and "rejected" lists.
+**Request limits.** The terminal routes (`/iclock` and `/hik`) are limited in this server's memory, so they keep working when Redis is down: 600 requests a minute per address, 180 a minute per serial number, and an address that sends 30 unknown serial numbers or wrong tokens in a minute is refused with `429` for the rest of that minute (this is what guessing looks like). A real terminal talks a few times a minute and never comes near these numbers.
+
+What is **not** protected: anyone who learns a registered serial number can send punches for that terminal, within those limits. Many terminals can speak only plain HTTP, which means those punches may cross the network unencrypted unless a TCP proxy or similar is placed in front. Treat terminal punches as lower-trust than app clock-ins and review the "unknown" and "rejected" lists.
 
 ## File uploads
 
@@ -155,8 +157,7 @@ All uploads go through memory (never straight to disk) with hard size limits, an
 
 ## Limits
 
-- No global rate limit: a few high-cost or public endpoints rely on their own counters, and the terminal endpoints have none.
+- No global rate limit: a few high-cost or public endpoints rely on their own counters. The terminal endpoints have their own limits (above).
 - Rate limits fail open when Redis is unavailable.
-- Address-based limits trust `CF-Connecting-IP` in production.
 - No request signing for calls *into* the API other than the API key; there is no mutual TLS or IP allow-list for keys.
 - The web application keeps the long-lived refresh token in the browser's `localStorage`, so a cross-site scripting flaw in the web app would expose it. This is a property of every design that keeps tokens in the browser; it is why the access token is short-lived and why refresh tokens rotate and are revoked on password change.

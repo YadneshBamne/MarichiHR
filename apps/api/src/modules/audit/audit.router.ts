@@ -38,9 +38,23 @@ function changes(oldValue: unknown, newValue: unknown) {
   return keys.map((field) => ({ field, from: field in o ? o[field] : null, to: field in n ? n[field] : null }))
 }
 
-function where(tenantId: string, q: z.infer<typeof Query>['query']): Prisma.AuditLogWhereInput {
+// An HR business partner (an HR admin limited to some departments) reads only what concerns the people in those departments. Everything else in the log
+// (company settings, pay, other departments, other people's logins) is left out. Anyone else who may read the log reads all of it.
+// Returns the employee ids an HR business partner may see, or null for a reader with company-wide access (MongoDB API only).
+async function scopedEmployeeIds(user: { tenantId: string; userId: string; roleIds: string[] }): Promise<string[] | null> {
+  if (process.env.DB_PROVIDER !== 'mongo') return null
+  if (user.roleIds.some((r) => r === 'system_admin' || r === 'compliance_officer')) return null
+  const units = await require('../../shared/utils/access.mongo').hrScope(user as any)
+  if (!units) return null
+  const rows = await prisma.employee.findMany({ where: { tenantId: user.tenantId, orgUnitId: { in: [...units] as string[] } }, select: { id: true } })
+  return rows.map((e) => e.id)
+}
+const onlyThese = (ids: string[] | null): Prisma.AuditLogWhereInput => (ids ? { entityType: 'employee', entityId: { in: ids } } : {})
+
+function where(tenantId: string, q: z.infer<typeof Query>['query'], ids: string[] | null = null): Prisma.AuditLogWhereInput {
   return {
     tenantId,
+    ...onlyThese(ids),
     ...(q.userId && { userId: q.userId }),
     ...(q.entityType && { entityType: q.entityType }),
     ...(q.entityId && { entityId: q.entityId }),
@@ -72,10 +86,10 @@ async function labels(tenantId: string, rows: { entityType: string; entityId: st
   return out
 }
 
-async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number, roles: string[], skip = 0) {
+async function page(tenantId: string, q: z.infer<typeof Query>['query'], take: number, roles: string[], skip = 0, ids: string[] | null = null) {
   const redact = redactFor(!canSeePay(roles))
   const rows = await prisma.auditLog.findMany({
-    where: where(tenantId, q),
+    where: where(tenantId, q, ids),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: take + 1,
     ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : skip ? { skip } : {}),
@@ -106,16 +120,17 @@ auditRouter.use(authenticate, requirePermission('audit:read'))
 
 auditRouter.get('/', validate(Query), asyncHandler(async (req, res) => {
   const q = req.query as any
-  res.json({ success: true, data: await page(req.user!.tenantId, q, Number(q.limit) || 50, req.user!.roleIds) })
+  res.json({ success: true, data: await page(req.user!.tenantId, q, Number(q.limit) || 50, req.user!.roleIds, 0, await scopedEmployeeIds(req.user!)) })
 }))
 
 // Filter choices: the areas and actions that exist, and who has done something
 auditRouter.get('/facets', asyncHandler(async (req, res) => {
   const tenantId = req.user!.tenantId
+  const mine = onlyThese(await scopedEmployeeIds(req.user!))
   const [types, actions, users] = await Promise.all([
-    prisma.auditLog.groupBy({ by: ['entityType'], where: { tenantId }, _count: true, orderBy: { entityType: 'asc' } }),
-    prisma.auditLog.groupBy({ by: ['action'], where: { tenantId }, _count: true, orderBy: { action: 'asc' } }),
-    prisma.auditLog.groupBy({ by: ['userId'], where: { tenantId, userId: { not: null } }, _count: true }),
+    prisma.auditLog.groupBy({ by: ['entityType'], where: { tenantId, ...mine }, _count: true, orderBy: { entityType: 'asc' } }),
+    prisma.auditLog.groupBy({ by: ['action'], where: { tenantId, ...mine }, _count: true, orderBy: { action: 'asc' } }),
+    prisma.auditLog.groupBy({ by: ['userId'], where: { tenantId, ...mine, userId: { not: null } }, _count: true }),
   ])
   const names = await prisma.user.findMany({ where: { tenantId, id: { in: users.map((u) => u.userId!) } }, select: { id: true, fullName: true }, orderBy: { fullName: 'asc' } })
   res.json({ success: true, data: { entityTypes: types.map((t) => t.entityType), actions: actions.map((a) => a.action), users: names } })
@@ -124,12 +139,13 @@ auditRouter.get('/facets', asyncHandler(async (req, res) => {
 // Is the log intact? (MongoDB API: entries are sealed in a hash chain every few minutes)
 auditRouter.get('/verify', asyncHandler(async (req, res) => {
   if (process.env.DB_PROVIDER !== 'mongo') return res.json({ success: true, data: { supported: false } })
+  if (await scopedEmployeeIds(req.user!)) throw new (require('../../shared/utils/AppError').AppError)('Only roles with company-wide access can check the audit seal', 403)
   const r = await (await import('./audit-chain.mongo')).verifyAudit(req.user!.tenantId)
   res.json({ success: true, data: { supported: true, retentionYears: 7, ...r } })
 }))
 auditRouter.get('/export', validate(Query), asyncHandler(async (req, res) => {
   const part = Number((req.query as any).part) || 1
-  const { items, nextCursor } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, EXPORT_ROWS, req.user!.roleIds, (part - 1) * EXPORT_ROWS)
+  const { items, nextCursor } = await page(req.user!.tenantId, { ...(req.query as any), cursor: undefined }, EXPORT_ROWS, req.user!.roleIds, (part - 1) * EXPORT_ROWS, await scopedEmployeeIds(req.user!))
   const lines = [['Time (UTC)', 'Who', 'Action', 'Area', 'Record', 'Record id', 'Changes', 'IP'].join(',')]
   for (const r of items) lines.push([r.at.toISOString(), r.user?.name ?? 'System', r.action, r.entityType, r.entity ?? '', r.entityId, r.changes.map((c) => `${c.field}: ${JSON.stringify(c.from)} -> ${JSON.stringify(c.to)}`).join('; '), r.ipAddress ?? ''].map(csvCell).join(','))
   await prisma.auditLog.create({ data: { tenantId: req.user!.tenantId, userId: req.user!.userId, action: 'AUDIT_LOG_EXPORTED', entityType: 'audit_log', entityId: req.user!.tenantId, newValue: { rows: items.length, filters: req.query as any } } })

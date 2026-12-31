@@ -46,7 +46,7 @@ Keys exist only as environment settings on the host (Railway) and in the owner's
 | Secret | Stored as |
 |---|---|
 | Password | bcrypt hash, cost 12 (`bcryptjs`) |
-| Refresh token | Random 512-bit value in `refresh_tokens` (not hashed; see [Authentication](/security/authentication)) |
+| Refresh token | Random 512-bit value kept only in the browser; `refresh_tokens` holds its SHA-256 fingerprint (see [Authentication](/security/authentication)) |
 | Password reset and welcome link | SHA-256 of a random 256-bit token; single use; TTL index removes old rows |
 | MFA recovery codes | SHA-256 of the code (normalised), eight per person, each usable once |
 | API key (`mhr_...`) | Keyed HMAC-SHA-256 of the key, plus a 12-character prefix to recognise it in lists. Shown once. |

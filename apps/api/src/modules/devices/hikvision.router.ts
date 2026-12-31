@@ -1,4 +1,5 @@
 import express, { Router } from 'express'
+import { deviceLimits } from './device-limits'
 import crypto from 'crypto'
 import mongoose from 'mongoose'
 import { asyncHandler } from '../../shared/utils/asyncHandler'
@@ -11,6 +12,7 @@ import { applyPunch, deviceBySerial, deviceIndexes, instantOf, serialOf, touch }
 // only a terminal someone registered AND told the token can post. Event layouts follow Hikvision's ISAPI JSON/XML as described in community
 // guides, not an official file in hand: check them against the first real terminal (the raw body of the latest event is kept on the device row).
 export const hikvisionRouter = Router()
+hikvisionRouter.use(deviceLimits('hik'))
 hikvisionRouter.use(express.raw({ type: () => true, limit: '8mb' }))
 
 const col = (n: string) => mongoose.connection.collection(n)

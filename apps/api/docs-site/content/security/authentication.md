@@ -53,7 +53,7 @@ A random 512-bit value (`crypto.randomBytes(64)`), kept in the `refresh_tokens` 
 
 To keep a page that reloads in the middle of a refresh from being signed out, the old refresh token is given a 60-second grace period instead of being cancelled instantly. After that it is dead. If a person's account has been deactivated, a refresh revokes all their tokens and fails.
 
-> **Note:** refresh tokens are stored as issued, not hashed. They are long random values and cannot be guessed, but anyone who could read the database could use one. Access to the database is restricted for this reason.
+> **Note:** only a SHA-256 fingerprint of each refresh token is stored (a 64-character value), never the token itself. The token lives only in the person's browser, so a copy of the database cannot be used to sign in. Tokens saved before this was introduced are converted to fingerprints automatically when the server starts, so nobody is signed out by the change.
 
 ### Revocation
 
@@ -151,5 +151,5 @@ Besides identity, `authenticate` enforces three company rules on every request: 
 
 - No SAML; no hardware security keys (passkeys, WebAuthn) as an MFA method; no SMS codes.
 - No device list or remote single-session sign-out.
-- The refresh token is not hashed in storage.
+- A refresh token sits in the browser's `localStorage` (see [API security](/security/api-security)); the database holds only its fingerprint.
 - Role changes reach an already-issued access token only when it is renewed (at most 15 minutes).

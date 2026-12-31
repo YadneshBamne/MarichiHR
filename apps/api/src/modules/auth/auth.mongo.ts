@@ -39,16 +39,17 @@ export const authRepository = {
   async findTenantBySlug(slug: string) {
     return ser(await Tenant.findOne({ slug, active: true }).lean())
   },
+  // Only a SHA-256 fingerprint of a refresh token is stored: the token itself exists only in the user's browser, so a copy of the database cannot be used to sign in
   async createRefreshToken(userId: string, token: string, expiresAt: Date) {
-    return RefreshToken.create({ userId, token, expiresAt })
+    return RefreshToken.create({ userId, token: hashRefreshToken(token), expiresAt })
   },
   async findRefreshToken(token: string) {
-    const t: any = await RefreshToken.findOne({ token }).lean()
+    const t: any = await RefreshToken.findOne({ token: hashRefreshToken(token) }).lean()
     if (!t) return null
     return { ...ser(t), user: await withEmployeeAndRoles(await User.findById(t.userId).lean()) }
   },
   async revokeRefreshToken(token: string) {
-    return RefreshToken.updateOne({ token }, { revokedAt: now() })
+    return RefreshToken.updateOne({ token: hashRefreshToken(token) }, { revokedAt: now() })
   },
   async revokeAllUserRefreshTokens(userId: string) {
     return RefreshToken.updateMany({ userId, revokedAt: null }, { revokedAt: now() })
@@ -80,6 +81,19 @@ function generateAccessToken(payload: JwtPayload): string {
   return jwt.sign(payload, process.env.JWT_ACCESS_SECRET!, { expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m' } as jwt.SignOptions)
 }
 const generateRefreshToken = () => crypto.randomBytes(64).toString('hex')
+export const hashRefreshToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
+
+// One-time conversion at start-up: refresh tokens saved before this change are stored as issued (128 characters). Each is replaced by its fingerprint
+// (64 characters), so nobody is signed out and no plain token stays in the database. Safe to run again: it only touches 128-character values.
+export async function hashStoredRefreshTokens() {
+  const col = RefreshToken.collection
+  let n = 0
+  for await (const t of col.find({ token: { $regex: /^[0-9a-f]{128}$/ } } as any, { projection: { token: 1 } })) {
+    await col.updateOne({ _id: t._id } as any, { $set: { token: hashRefreshToken(String((t as any).token)) } })
+    n++
+  }
+  return n
+}
 
 // Sessions slide: every refresh issues a new refresh token valid for another 30 days
 const REFRESH_TOKEN_DAYS = 30

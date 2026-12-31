@@ -21,6 +21,7 @@ async function main() {
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━')
   await connectMongo()
   await syncMongoIndexes()
+  try { const n = await require('./modules/auth/auth.mongo').hashStoredRefreshTokens(); if (n) console.log(`✓ Sessions     : ${n} saved sign-in tokens converted to fingerprints`) } catch (e: any) { console.error('✗ Could not convert saved sign-in tokens:', e?.message) }
   await require('./infrastructure/database/prisma.mongo').ensureEnabledModels()
   console.log('✓ MongoDB      : Connected')
   const { createApp } = await import('./app')

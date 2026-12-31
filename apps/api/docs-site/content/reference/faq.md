@@ -47,7 +47,7 @@ No. There is a fixed set of roles (employee, manager, HR admin, payroll admin, c
 Yes, in an audit log. New entries are sealed into a hash chain so that any later change or removal is detected, and entries older than seven years are removed. Bank details and company account values are never written into it. See [Audit log](/security/audit-log).
 
 ### How quickly is access removed when someone leaves?
-Archiving a person switches off their login and revokes their sessions at once. An access token that was already issued lives for about 15 minutes, and is cut immediately when access is changed or the exit flow finishes. A webhook (`employee.archived`) lets other systems remove their own access.
+Archiving a person switches off their login, revokes their refresh tokens and cuts the access token they already hold at once (a request with it is refused straight away). The same happens when their access is changed or the exit flow finishes. A webhook (`employee.archived`) lets other systems remove their own access.
 
 ### Does it support single sign-on?
 Yes, through OpenID Connect, per company. Any provider that speaks it works. SAML is not available. SSO signs in only people who already exist and never creates accounts. See [SSO](/integration/sso).

@@ -39,7 +39,7 @@ import { passwordResetRouter, setMailer, sendWelcomeEmail } from './password-res
     console.assert((await authService.login({ email, password: 'Brand-new-pass-9', tenantSlug: slug }, 'check') as any).accessToken, 'new password signs in')
     const refused = await authService.login({ email, password: pw, tenantSlug: slug }, 'check').then(() => false, () => true)
     console.assert(refused, 'old password no longer works')
-    console.assert(!!(await RefreshToken.findOne({ token: old.refreshToken }).lean() as any)?.revokedAt, 'old sessions are signed out')
+    console.assert(!!(await RefreshToken.findOne({ token: require('./auth.mongo').hashRefreshToken(old.refreshToken) }).lean() as any)?.revokedAt, 'old sessions are signed out')
     // a newer link replaces the older one
     await redis.del(keys[0])
     await post('/forgot-password', { email }); await new Promise((x) => setTimeout(x, 800))

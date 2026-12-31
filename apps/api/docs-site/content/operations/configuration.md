@@ -19,6 +19,7 @@ How to read the tables: **Required** means the API will not run correctly in pro
 | `CLIENT_URL` | The one browser origin allowed by CORS; also the base of links in emails. Must match the web address exactly, no trailing slash | `http://localhost:5173` | Yes |
 | `APP_URL` | Base address used for links in emails and WhatsApp, when different from `CLIENT_URL` | falls back to `CLIENT_URL` | No |
 | `API_PUBLIC_URL` | The API's own public address, used to build single-sign-on and connection callback addresses | taken from the request | No |
+| `TRUST_CF_CONNECTING_IP` | Set to `true` only when the host really sits behind Cloudflare: then the `CF-Connecting-IP` header is believed for rate limits. Anywhere else leave it unset, because that header can be faked | unset (ignored) | No |
 | `TRUST_PROXY` | How many proxy hops to trust for the client address (used by rate limits and audit) | 1 in production, 0 otherwise | No |
 | `MONGO_URI` | MongoDB connection string | none | **Yes** (MongoDB API) |
 | `MONGODB_DB` | Database name | `marichihr` in the example file | **Yes** |
